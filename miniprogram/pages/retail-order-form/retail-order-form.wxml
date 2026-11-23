@@ -11,6 +11,10 @@
       </view>
     </block>
     <block wx:else>
+      <view class="retail-card" wx:if="{{terms.isPurchase && !isReturn}}">
+        <view class="retail-label">报价方式</view>
+        <picker range="{{quoteOptions}}" range-key="label" value="{{taxBasisIndex}}" bindchange="changeTaxBasis" disabled="{{saving}}"><view class="retail-picker">{{quoteOptions[taxBasisIndex].label}} ⌄</view></picker>
+      </view>
     <view class="retail-note" wx:if="{{isReturn}}"><view class="retail-head"><view>原{{terms.order}}：{{originalDocumentNo}}</view><view class="retail-link" wx:if="{{!id}}" bindtap="changeOriginal">重选</view></view>填写本次退货数量，未填写的商品不退货。金额按累计退货数量计算，可能包含舍入尾差。</view>
       <view class="retail-card" wx:for="{{items}}" wx:key="key" wx:for-index="index">
         <view class="retail-head"><view class="retail-title">{{item.lineType === 'FEE' ? '费用' : '商品'}}明细 {{index + 1}}</view><view class="retail-link" wx:if="{{!isReturn}}" data-index="{{index}}" bindtap="removeItem">移除</view></view>
@@ -20,14 +24,27 @@
           <view class="retail-row" wx:if="{{item.lineType !== 'FEE'}}"><view class="retail-field"><view class="retail-label">规格</view><input class="retail-input" value="{{item.specification}}" data-index="{{index}}" data-field="specification" bindinput="onItemInput" maxlength="256" disabled="{{saving}}"/></view><view class="retail-field"><view class="retail-label">单位 *</view><input class="retail-input" value="{{item.baseUnit}}" data-index="{{index}}" data-field="baseUnit" bindinput="onItemInput" maxlength="32" disabled="{{saving}}" placeholder="米、件、箱等"/></view></view>
         </block>
         <block wx:else><view class="retail-name" style="margin-top:24rpx">{{item.productName}}</view><view class="retail-sub" wx:if="{{item.model}}">型号：{{item.model}}</view><view class="retail-sub">{{item.specification}} · {{item.baseUnit}} · 原单价 ¥{{item.unitPrice}}</view><view class="retail-note" style="margin-top:20rpx">本次最多可退 {{item.returnableQuantity}} {{item.baseUnit}}</view></block>
-        <view class="retail-row"><view class="retail-field" wx:if="{{isReturn || item.lineType !== 'FEE'}}"><view class="retail-label">{{isReturn ? '本次退货数量' : '数量 *'}}</view><input class="retail-input" type="digit" value="{{item.quantity}}" data-index="{{index}}" data-field="quantity" bindinput="onItemInput" maxlength="19" disabled="{{saving}}" placeholder="{{isReturn ? '不退该商品可留空' : terms.action + '数量'}}"/></view><view class="retail-field" wx:if="{{!isReturn}}"><view class="retail-label">{{item.lineType === 'FEE' ? '费用金额' : '单价'}}（元）*</view><input class="retail-input" type="digit" value="{{item.unitPrice}}" data-index="{{index}}" data-field="unitPrice" bindinput="onItemInput" maxlength="19" disabled="{{saving}}" placeholder="0.00"/></view></view>
+        <view class="retail-row"><view class="retail-field" wx:if="{{isReturn || item.lineType !== 'FEE'}}"><view class="retail-label">{{isReturn ? '本次退货数量' : '数量 *'}}</view><input class="retail-input" type="digit" value="{{item.quantity}}" data-index="{{index}}" data-field="quantity" bindinput="onItemInput" maxlength="19" disabled="{{saving}}" placeholder="{{isReturn ? '不退该商品可留空' : terms.action + '数量'}}"/></view><view class="retail-field" wx:if="{{!isReturn}}"><view class="retail-label">{{item.lineType === 'FEE' ? '费用金额' : (quoteLabel || '单价')}}（元）*</view><input class="retail-input" type="digit" value="{{item.unitPrice}}" data-index="{{index}}" data-field="unitPrice" bindinput="onItemInput" maxlength="19" disabled="{{saving}}" placeholder="0.00"/></view></view>
+        <view class="retail-row" wx:if="{{taxBasis && !isReturn}}">
+          <view class="retail-field"><view class="retail-label">税务处理</view><picker range="{{taxTypes}}" range-key="label" value="{{item.taxTypeIndex}}" data-index="{{index}}" bindchange="changeTaxType" disabled="{{saving}}"><view class="retail-picker">{{taxTypes[item.taxTypeIndex].label}} ⌄</view></picker></view>
+          <view class="retail-field" wx:if="{{item.taxRateRequired}}"><view class="retail-label">税率或征收率（%）</view><input class="retail-input" type="digit" value="{{item.taxRate}}" data-index="{{index}}" data-field="taxRate" bindinput="onItemInput" maxlength="8" disabled="{{saving}}"/></view>
+        </view>
         <view class="retail-field"><view class="retail-label">明细备注</view><input class="retail-input" value="{{item.remark}}" data-index="{{index}}" data-field="remark" bindinput="onItemInput" maxlength="500" disabled="{{saving}}"/></view>
-        <view class="retail-total"><view>明细金额</view><view class="retail-total-value">¥{{item.amountText}}</view></view>
+        <view class="retail-total"><view>{{taxBasis || returnUsesTax ? '明细价税合计' : '明细金额'}}</view><view class="retail-total-value">¥{{item.amountText}}</view></view>
+        <view class="retail-field" wx:if="{{taxBasis && processStock && item.taxableDeduction}}">
+          <view class="retail-label">可抵扣进项税额（元）</view>
+          <input class="retail-input" type="digit" value="{{item.deductibleAmount}}" data-index="{{index}}" data-field="deductibleAmount" bindinput="onItemInput" maxlength="19" disabled="{{saving}}" placeholder="留空待确认，填 0 表示不可抵扣"/>
+          <view class="retail-sub">单据税额 ¥{{item.taxAmount}} · {{item.deductibleAmount === '' || item.deductibleAmount == null ? '暂估入库成本' : '入库成本'}} ¥{{item.costText}}</view>
+        </view>
       </view>
       <view class="retail-actions" wx:if="{{!isReturn}}"><button class="retail-secondary" disabled="{{saving}}" bindtap="addItem">＋ 添加商品</button><button class="retail-secondary" disabled="{{saving}}" data-fee="1" bindtap="addItem">＋ 添加费用</button></view>
       <view class="retail-card" style="margin-top:24rpx"><view class="retail-label">{{isReturn ? '退货原因 *' : '单据备注'}}</view><input class="retail-input" value="{{remark}}" data-field="remark" bindinput="onInput" maxlength="500" disabled="{{saving}}" placeholder="{{isReturn ? '例如：多余材料退回' : '选填'}}"/>
         <view wx:if="{{customer.canManageStock}}"><view class="retail-info"><view class="retail-info-label">确认并{{isReturn ? '退货' : terms.action}}{{terms.isPurchase !== isReturn ? '入库' : '出库'}}</view><switch checked="{{processStock}}" bindchange="toggleStock" disabled="{{saving}}" color="#2784fa"/></view><picker wx:if="{{processStock && warehouses.length}}" range="{{warehouses}}" range-key="name" value="{{warehouseIndex}}" bindchange="selectWarehouse" disabled="{{saving}}"><view class="retail-picker">{{warehouses[warehouseIndex].name}} ⌄</view></picker><view class="retail-sub" wx:if="{{processStock && !warehouses.length}}">暂无可用仓库，请先在库存管理中创建。</view></view>
-        <view class="retail-total"><view>{{isReturn ? '退货' : terms.order}}金额</view><view class="retail-total-value">¥{{totalText}}</view></view>
+        <block wx:if="{{taxSummary}}">
+          <view class="retail-info"><view class="retail-info-label">不含税金额</view><view>¥{{taxSummary.netAmount}}</view></view>
+          <view class="retail-info"><view class="retail-info-label">税额</view><view>¥{{taxSummary.taxAmount}}</view></view>
+        </block>
+        <view class="retail-total"><view>{{taxSummary || returnUsesTax ? '价税合计' : ((isReturn ? '退货' : terms.order) + '金额')}}</view><view class="retail-total-value">¥{{totalText}}</view></view>
       </view>
       <view class="retail-footer-note" wx:if="{{isReturn}}">本公司确认后冲减{{terms.party}}往来及净{{terms.action}}额，退款另行记录。库存可在单据详情中后续处理。</view>
       <view class="retail-footer-note" wx:else>本公司确认后计入{{terms.action}}额及{{terms.party}}往来，{{terms.party}}无需线上确认。库存可在单据详情中后续处理。</view>

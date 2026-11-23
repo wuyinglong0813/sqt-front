@@ -1,7 +1,10 @@
 const { context, sameContext, retailRequest, money, documentView, documentTerms, retailTerms } = require('../../utils/retail');
 const { downloadApiFile } = require('../../utils/fileTransfer');
+const tax = require('../../utils/taxPricing');
+const { retailTaxDeductions } = require('../../utils/retailTaxPricing');
 Page({
-  data: { id: '', detail: null, terms: retailTerms(), loading: false, working: false, error: '', warehouses: [], downloading: false },
+  data: { id: '', detail: null, terms: retailTerms(), loading: false, working: false, error: '', warehouses: [], downloading: false,
+    deductionItems: [] },
   onLoad(options) {
     this.companyContext = context();
     const terms = retailTerms(options.direction);
@@ -16,10 +19,21 @@ Page({
     try {
       const doc = await retailRequest(this.companyContext, { url: `/retail/documents/${this.data.id}` });
       const terms = documentTerms(doc.documentType);
+      const pricing = tax.readPricing(doc.taxPricing);
+      const purchaseCosts = Array.isArray(doc.purchaseTaxCosts) ? doc.purchaseTaxCosts : [];
+      const deductionItems = pricing && doc.canProcessStock && doc.documentType === 'PURCHASE_ORDER'
+        ? pricing.lines.filter(line => line.lineType === 'PRODUCT' && Number(line.taxAmount) > 0).map(line => ({
+          ...line, enteredAmount: '', name: doc.items[line.rowIndex]?.productName || `商品 ${line.rowIndex + 1}`,
+          costText: line.grossAmount
+        })) : [];
       const detail = { ...documentView(doc),
-        items: doc.items.map(item => ({ ...item, amountText: money(item.amount),
-          hasRoundingAdjustment: Number(item.roundingAdjustment || 0) !== 0 })) };
-      this.setData({ detail, terms });
+        taxSummary: tax.pricingSummary(pricing),
+        items: doc.items.map((item, rowIndex) => {
+          const purchaseCost = purchaseCosts.find(cost => cost.rowIndex === rowIndex);
+          return { ...item, amountText: money(item.amount), purchaseCost,
+            hasRoundingAdjustment: !pricing && Number(item.roundingAdjustment || 0) !== 0 };
+        }) };
+      this.setData({ detail, terms, deductionItems });
       wx.setNavigationBarTitle({ title: detail.isReturn && terms.isPurchase
         ? terms.returnOrder : terms.business + (detail.isReturn ? terms.returnOrder : terms.order) });
       if (detail.canProcessStock) this.setData({ warehouses: await retailRequest(this.companyContext, { url: '/warehouses' }).catch(() => []) });
@@ -31,11 +45,26 @@ Page({
     wx.navigateTo({ url: `/pages/retail-order-form/retail-order-form?id=${detail.id}&customerId=${detail.customerId}&type=${detail.documentType}${terms.directionParam}` });
   },
   async confirm() { await this.mutate('confirm', {}); },
+  onDeductibleInput(e) {
+    const index = Number(e.currentTarget.dataset.index), item = this.data.deductionItems[index];
+    if (!item) return;
+    const enteredAmount = e.detail.value;
+    const cost = tax.subtractMoney(item.grossAmount, enteredAmount || '0');
+    this.setData({ [`deductionItems[${index}].enteredAmount`]: enteredAmount,
+      [`deductionItems[${index}].costText`]: cost || '—' });
+  },
   processStock() {
     if (this.data.working) return;
     if (!this.data.warehouses.length) { wx.showToast({ title: '请先在库存管理创建仓库', icon: 'none' }); return; }
+    const body = {};
+    if (this.data.deductionItems.length) {
+      const enteredAmounts = {};
+      for (const item of this.data.deductionItems) enteredAmounts[item.rowIndex] = item.enteredAmount;
+      try { body.taxDeductions = retailTaxDeductions(this.data.deductionItems, enteredAmounts); }
+      catch (error) { wx.showToast({ title: error.message, icon: 'none' }); return; }
+    }
     wx.showActionSheet({ itemList: this.data.warehouses.map(w => w.name), success: result => {
-      this.mutate('stock', { warehouseId: this.data.warehouses[result.tapIndex].id });
+      this.mutate('stock', { ...body, warehouseId: this.data.warehouses[result.tapIndex].id });
     } });
   },
   deleteDraft() {

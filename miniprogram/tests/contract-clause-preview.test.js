@@ -21,6 +21,7 @@ async function preview(terms) {
     wx: { showToast: value => notices.push(value), setNavigationBarTitle() {} },
     setTimeout: () => 0, clearTimeout() {},
     require: name => name.endsWith('/request') ? { request }
+      : name.endsWith('/taxPricing') ? require('../utils/taxPricing')
       : name.endsWith('/signingContinuation') ? require('../utils/signingContinuation')
       : name.endsWith('/chineseCurrency') ? require('../utils/chineseCurrency')
       : name.endsWith('/retail') ? require('../utils/retail') : {}

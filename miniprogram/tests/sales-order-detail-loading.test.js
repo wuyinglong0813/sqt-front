@@ -28,7 +28,8 @@ function harness(handler) {
         load: async force => { session.loads.push(force); }, dispose: () => { session.disposed = true; },
         retry: async number => session.retries.push(number), imageError: number => session.imageErrors.push(number) };
       previews.push(session); return session;
-    } } : id.endsWith('/datetime') ? { formatDateTime: value => value } : {}
+    } } : id.endsWith('/datetime') ? { formatDateTime: value => value }
+      : id.endsWith('/taxPricing') ? require('../utils/taxPricing') : {}
   });
   const page = { ...definition, data: structuredClone(definition.data) };
   page.setData = update => { updates.push(update); Object.assign(page.data, update); };

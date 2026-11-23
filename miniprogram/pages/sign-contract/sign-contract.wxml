@@ -68,12 +68,23 @@
     <!-- 产品表格 -->
     <view class="card" wx:if="{{tableSection}}" catchtap="onTableAreaTap">
       <view class="section-title">{{tableSection.title}}</view>
+      <view class="tax-basis-row" wx:if="{{taxSupported}}">
+        <text>报价方式</text>
+        <view class="tax-basis-options">
+          <button class="{{taxBasis === 'GROSS' ? 'selected' : ''}}" data-basis="GROSS" catchtap="onTaxBasisChange">含税单价</button>
+          <button class="{{taxBasis === 'NET' ? 'selected' : ''}}" data-basis="NET" catchtap="onTaxBasisChange">不含税单价</button>
+        </view>
+      </view>
+      <view class="tax-table-tip" wx:if="{{taxSupported && !taxBasis}}">选择报价方式后可填写税率并查看价税明细。</view>
+      <view class="tax-table-tip" wx:if="{{taxBasis}}">横向滑动至表格右侧，按商品填写税务处理和税率。</view>
       <scroll-view class="table-scroll" scroll-x enhanced bounces="{{false}}" show-scrollbar="{{false}}" scroll-with-animation="{{false}}" scroll-left="{{tableScrollLeft}}" bindscroll="onTableScroll" enable-flex>
-        <view class="table-wrap" style="width: {{tableSection.columns.length * 150 + 56}}rpx;">
+        <view class="table-wrap" style="width: {{(tableSection.columns.length + (taxBasis ? 2 : 0)) * 150 + 56}}rpx;">
           <view class="table-row table-header">
-            <view class="th" wx:for="{{tableSection.columns}}" wx:for-item="col" wx:key="*this">
-              <text>{{col}}</text>
+            <view class="th" wx:for="{{tableSection.columns}}" wx:for-item="col" wx:for-index="ci" wx:key="*this">
+              <text>{{taxBasis && ci === priceColumnIndex ? taxPriceLabel : taxBasis && ci === amountColumnIndex ? (taxBasis === 'NET' ? '不含税小计' : '含税小计') : col}}</text>
             </view>
+            <view class="th" wx:if="{{taxBasis}}">税务处理</view>
+            <view class="th" wx:if="{{taxBasis}}">税率／征收率</view>
             <view class="th th-del"></view>
           </view>
           <view id="contract-table-row-{{ri}}" class="table-row" wx:for="{{tableRows}}" wx:for-item="row" wx:for-index="ri" wx:key="ri">
@@ -93,6 +104,17 @@
               <block wx:else>
                 <input class="td-input" type="text" value="{{row[ci]}}" cursor-spacing="120" always-embed="{{iosTableInputs}}" adjust-position="{{!iosTableInputs}}" hold-keyboard confirm-type="done" focus="{{tableFocusRow === ri && tableFocusCol === ci}}" data-row="{{ri}}" data-col="{{ci}}" bindfocus="onTableCellFocus" bindblur="onTableCellBlur" bindinput="onTableCellChange" bindconfirm="onTableCellConfirm" bindkeyboardheightchange="onTableKeyboardHeightChange"/>
               </block>
+            </view>
+            <view class="td" wx:if="{{taxBasis}}">
+              <picker range="{{taxOptions}}" range-key="label" value="{{taxProductSettings[ri].index}}" data-kind="PRODUCT" data-index="{{ri}}" data-field="treatment" bindchange="onTaxSettingChange">
+                <view class="td-input tax-treatment">{{taxProductSettings[ri].label}}⌄</view>
+              </picker>
+            </view>
+            <view class="td" wx:if="{{taxBasis}}">
+              <view class="tax-rate-input">
+                <input type="digit" value="{{taxProductSettings[ri].rate}}" placeholder="填写" disabled="{{!taxProductSettings[ri].rateRequired}}" data-kind="PRODUCT" data-index="{{ri}}" data-field="rate" bindfocus="clearTableSelection" bindinput="onTaxSettingChange"/>
+                <text>%</text>
+              </view>
             </view>
             <view class="td td-del">
               <view class="del-btn" data-index="{{ri}}" bindtap="deleteTableRow">✕</view>
@@ -130,14 +152,19 @@
           <text class="sum-label">商品：</text>
           <text class="sum-secondary">¥{{productTotalAmount}}</text>
         </view>
+        <block wx:if="{{taxSummary}}">
+          <view class="sum-row"><text class="sum-label">不含税金额：</text><text class="sum-secondary">¥{{taxSummary.netAmount}}</text></view>
+          <view class="sum-row"><text class="sum-label">税额：</text><text class="sum-secondary">¥{{taxSummary.taxAmount}}</text></view>
+        </block>
         <view class="sum-row">
-          <text class="sum-label">合计：</text>
+          <text class="sum-label">{{taxBasis ? '价税合计：' : '合计：'}}</text>
           <text class="sum-amount">¥{{totalAmount}}</text>
         </view>
         <view class="sum-row">
           <text class="sum-label">大写：</text>
           <text class="sum-chinese">{{totalAmountCn}}</text>
         </view>
+        <view wx:if="{{taxErrors.length}}" class="tax-table-tip">{{taxErrors[0]}}，补全后计入合计。</view>
       </view>
     </view>
 
@@ -167,8 +194,21 @@
           </view>
         </view>
         <view class="fee-form-row">
-          <text class="fee-form-label">金额</text>
+          <text class="fee-form-label">{{taxBasis ? (taxBasis === 'NET' ? '不含税金额' : '含税金额') : '金额'}}</text>
           <view class="fee-amount-input"><text>¥</text><input type="digit" value="{{item.amount}}" placeholder="0.00" data-index="{{index}}" data-field="amount" bindfocus="clearTableSelection" bindinput="onFeeFieldInput"/></view>
+        </view>
+        <view class="fee-form-row" wx:if="{{taxBasis}}">
+          <text class="fee-form-label">税务处理</text>
+          <picker range="{{taxOptions}}" range-key="label" value="{{item.tax.index}}" data-kind="FEE" data-index="{{index}}" data-field="treatment" bindchange="onTaxSettingChange">
+            <view class="tax-treatment">{{item.tax.label}}⌄</view>
+          </picker>
+        </view>
+        <view class="fee-form-row" wx:if="{{taxBasis}}">
+          <text class="fee-form-label">税率／征收率</text>
+          <view class="fee-amount-input">
+            <input type="digit" value="{{item.tax.rate}}" placeholder="填写" disabled="{{!item.tax.rateRequired}}" data-kind="FEE" data-index="{{index}}" data-field="rate" bindfocus="clearTableSelection" bindinput="onTaxSettingChange"/>
+            <text>%</text>
+          </view>
         </view>
         <view class="fee-form-row fee-remark-wrap">
           <text class="fee-form-label">备注</text>

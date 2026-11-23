@@ -1,11 +1,16 @@
 const { context, sameContext, retailRequest, today, documentView, documentTerms, retailTerms,
   lineCents, addCents, centsMoney, refundCents } = require('../../utils/retail');
-const blankItem = () => ({ key: `item-${Date.now()}-${Math.random().toString(36).slice(2)}`, lineType: 'PRODUCT', productName: '', model: '', specification: '', baseUnit: '', quantity: '', unitPrice: '', remark: '' });
+const tax = require('../../utils/taxPricing');
+const { RETAIL_QUOTE_OPTIONS, retailTaxSetting, calculateRetailLine, retailTaxDeductions, retailTaxRefundCents } = require('../../utils/retailTaxPricing');
+const blankItem = () => ({ key: `item-${Date.now()}-${Math.random().toString(36).slice(2)}`, lineType: 'PRODUCT', productName: '', model: '', specification: '', baseUnit: '', quantity: '', unitPrice: '', remark: '',
+  ...retailTaxSetting(), deductibleAmount: '' });
 Page({
   data: { id: '', customerId: '', customer: null, documentType: 'SALES_ORDER', isReturn: false, terms: retailTerms(),
     orderDate: '', remark: '', items: [], totalText: '0.00', originalDocumentId: '', originalDocumentNo: '',
     originals: [], originalPage: 1, originalHasMore: false, warehouses: [], warehouseIndex: 0, processStock: false,
-    loading: false, saving: false, error: '', requestId: '' },
+    loading: false, saving: false, error: '', requestId: '',
+    quoteOptions: RETAIL_QUOTE_OPTIONS, taxTypes: tax.TAX_OPTIONS, taxBasis: '', taxBasisIndex: 0,
+    taxSummary: null, returnUsesTax: false },
   onLoad(options) {
     this.companyContext = context();
     const typeTerms = documentTerms(options.type);
@@ -38,14 +43,21 @@ Page({
         const terms = documentTerms(doc.documentType);
         this.setOrderType(terms, doc.documentType === terms.returnType);
         if (doc.status !== 'DRAFT') { this.openDetail(doc.id); return; }
+        const pricing = tax.readPricing(doc.taxPricing);
+        const draftBasis = pricing && !this.data.isReturn ? pricing.basis : '';
         this.setData({ originalDocumentId: doc.originalDocumentId || '', originalDocumentNo: doc.originalDocumentNo || '',
-          orderDate: doc.orderDate, remark: doc.remark || '', items: doc.items.map(item => ({ ...item, key: String(item.id),
-            quantity: String(item.quantity), unitPrice: String(item.unitPrice) })) });
+          taxBasis: draftBasis, taxBasisIndex: RETAIL_QUOTE_OPTIONS.findIndex(option => option.value === draftBasis),
+          returnUsesTax: this.data.isReturn && !!pricing,
+          orderDate: doc.orderDate, remark: doc.remark || '', items: doc.items.map((item, rowIndex) => {
+            const line = pricing && pricing.lines.find(value => value.rowIndex === rowIndex);
+            return { ...item, ...retailTaxSetting(line?.taxTreatment, line?.taxRate), key: String(item.id),
+              quantity: String(item.quantity), unitPrice: String(item.unitPrice) };
+          }) });
         if (this.data.isReturn) {
           const original = await retailRequest(this.companyContext, { url: `/retail/documents/${doc.originalDocumentId}` });
-          this.setData({ items: this.data.items.map(item => {
+          this.setData({ returnUsesTax: !!tax.readPricing(original.taxPricing), items: this.data.items.map(item => {
             const source = original.items.find(row => String(row.id) === String(item.originalItemId)) || {};
-            return { ...item, returnableQuantity: source.returnableQuantity || '0',
+            return { ...item, originalGrossAmount: source.amount, returnableQuantity: source.returnableQuantity || '0',
               returnedQuantity: source.returnedQuantity || '0', returnedAmount: source.returnedAmount || '0' };
           }) });
         }
@@ -79,12 +91,14 @@ Page({
   async loadOriginal(id) {
     const doc = await retailRequest(this.companyContext, { url: `/retail/documents/${id}` });
     const rows = doc.items.filter(item => Number(item.returnableQuantity) > 0).map(item => ({ ...item,
-      key: String(item.id), originalItemId: String(item.id), quantity: '', unitPrice: String(item.unitPrice) }));
+      key: String(item.id), originalItemId: String(item.id), originalGrossAmount: item.amount,
+      quantity: '', unitPrice: String(item.unitPrice) }));
     if (!rows.length) throw new Error(`这张${this.data.terms.order}已全部退货，请选择其他${this.data.terms.order}`);
-    this.setData({ originalDocumentId: String(id), originalDocumentNo: doc.documentNo, items: rows }); this.recalculate();
+    this.setData({ originalDocumentId: String(id), originalDocumentNo: doc.documentNo,
+      returnUsesTax: !!tax.readPricing(doc.taxPricing), items: rows }); this.recalculate();
   },
   changeOriginal() {
-    this.setData({ originalDocumentId: '', originalDocumentNo: '', items: [], totalText: '0.00' });
+    this.setData({ originalDocumentId: '', originalDocumentNo: '', items: [], totalText: '0.00', returnUsesTax: false });
     this.loadOriginals(true).catch(e => this.setData({ error: e.message }));
   },
   onInput(e) {
@@ -93,9 +107,28 @@ Page({
   },
   onItemInput(e) {
     const index = Number(e.currentTarget.dataset.index), field = e.currentTarget.dataset.field;
-    const allowed = this.data.isReturn ? ['quantity', 'remark'] : ['productName', 'model', 'specification', 'baseUnit', 'quantity', 'unitPrice', 'remark'];
+    const allowed = this.data.isReturn ? ['quantity', 'remark'] : ['productName', 'model', 'specification', 'baseUnit', 'quantity', 'unitPrice', 'remark', 'taxRate', 'deductibleAmount'];
     if (!allowed.includes(field) || !this.data.items[index]) return;
     this.setData({ [`items[${index}].${field}`]: e.detail.value }); this.recalculate();
+  },
+  changeTaxBasis(e) {
+    const index = Number(e.detail.value), choice = RETAIL_QUOTE_OPTIONS[index];
+    if (!choice || choice.value === this.data.taxBasis) return;
+    const items = this.data.items.map(item => ({
+      ...item, deductibleAmount: '',
+      unitPrice: this.data.taxBasis && choice.value ? tax.convertQuote(item.unitPrice, item.taxRate, choice.value) : item.unitPrice
+    }));
+    this.setData({ taxBasis: choice.value, taxBasisIndex: index, items });
+    this.recalculate();
+  },
+  changeTaxType(e) {
+    const index = Number(e.currentTarget.dataset.index), item = this.data.items[index];
+    const selected = tax.TAX_OPTIONS[Number(e.detail.value)];
+    if (!item || !selected) return;
+    const items = this.data.items.slice();
+    items[index] = { ...item, ...retailTaxSetting(selected.key, item.taxRateRequired ? item.taxRate : ''), deductibleAmount: '' };
+    this.setData({ items });
+    this.recalculate();
   },
   addItem(e) {
     if (this.data.items.length >= 100) { wx.showToast({ title: '最多 100 条明细', icon: 'none' }); return; }
@@ -105,11 +138,23 @@ Page({
   removeItem(e) { this.setData({ items: this.data.items.filter((item, i) => i !== Number(e.currentTarget.dataset.index)) }); this.recalculate(); },
   recalculate() {
     let cents = '0';
-    const items = this.data.items.map(item => {
-      const amountCents = this.data.isReturn ? refundCents(item) : lineCents(item.quantity, item.unitPrice);
+    const calculatedLines = [];
+    const items = this.data.items.map((item, rowIndex) => {
+      if (this.data.taxBasis) {
+        const line = calculateRetailLine(item, rowIndex, this.data.taxBasis);
+        if (line) calculatedLines.push(line);
+        const cost = line ? tax.subtractMoney(line.grossAmount, item.deductibleAmount || '0') : null;
+        return { ...item, taxAmount: line?.taxAmount, taxableDeduction: item.lineType === 'PRODUCT' && !!line && Number(line.taxAmount) > 0,
+          amountText: line?.grossAmount || '—', costText: cost || '—' };
+      }
+      const amountCents = this.data.isReturn
+        ? (this.data.returnUsesTax ? retailTaxRefundCents(item) : refundCents(item))
+        : lineCents(item.quantity, item.unitPrice);
       cents = addCents(cents, amountCents); return { ...item, amountText: centsMoney(amountCents) };
     });
-    this.setData({ items, totalText: centsMoney(cents) });
+    const summary = this.data.taxBasis ? tax.totals(calculatedLines) : null;
+    this.setData({ items, totalText: summary ? summary.grossAmount : centsMoney(cents),
+      taxSummary: summary, quoteLabel: this.data.taxBasis ? tax.basisLabel(this.data.taxBasis) : '单价' });
   },
   toggleStock(e) { this.setData({ processStock: !!e.detail.value }); },
   selectWarehouse(e) { this.setData({ warehouseIndex: Number(e.detail.value) }); },
@@ -136,6 +181,16 @@ Page({
       items: items.map(item => ({ originalItemId: item.originalItemId || null, lineType: item.lineType,
         productName: item.productName, model: String(item.model || '').trim(), specification: item.specification, baseUnit: item.baseUnit,
         quantity: item.quantity, unitPrice: item.unitPrice, remark: item.remark || '' })) };
+    const confirmBody = { warehouseId: warehouse ? warehouse.id : null };
+    if (this.data.taxBasis) {
+      const lines = items.map((item, rowIndex) => calculateRetailLine(item, rowIndex, this.data.taxBasis));
+      if (lines.some(line => !line)) { wx.showToast({ title: '请检查明细的税务处理和税率', icon: 'none' }); return; }
+      body.taxPricing = { version: 1, basis: this.data.taxBasis, lines };
+      if (confirm && warehouse) {
+        try { confirmBody.taxDeductions = retailTaxDeductions(lines, items.map(item => item.deductibleAmount)); }
+        catch (error) { wx.showToast({ title: error.message, icon: 'none' }); return; }
+      }
+    }
     this.setData({ saving: true, error: '' });
     try {
       let doc;
@@ -145,7 +200,7 @@ Page({
         doc = await retailRequest(this.companyContext, { url: `/retail/documents/${this.data.id}/draft`, method: 'POST', data: body });
       } else doc = await retailRequest(this.companyContext, { url: `/retail/customers/${this.data.customerId}/documents`, method: 'POST', data: body });
       this.setData({ id: String(doc.id) });
-      if (confirm) await retailRequest(this.companyContext, { url: `/retail/documents/${doc.id}/confirm`, method: 'POST', data: { warehouseId: warehouse ? warehouse.id : null } });
+      if (confirm) await retailRequest(this.companyContext, { url: `/retail/documents/${doc.id}/confirm`, method: 'POST', data: confirmBody });
       this.openDetail(doc.id);
     } catch (err) { this.setData({ error: err.message + (this.data.id ? '；草稿已保留，可继续修改或重试' : '') }); }
     finally { this.setData({ saving: false }); }

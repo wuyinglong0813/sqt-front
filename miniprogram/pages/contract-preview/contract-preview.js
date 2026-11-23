@@ -10,6 +10,7 @@ const { money } = require('../../utils/retail');
 const { runPrivacyAction } = require('../../utils/privacy');
 const { serviceRecovery, serviceRecoveryUrl } = require('../../utils/signingContinuation');
 const { createPdfPreview } = require('../../utils/pdfPreview');
+const { readPricing, pricingSummary, sumMoney, inheritedPricing, inheritedReferences, taxLineLabel } = require('../../utils/taxPricing');
 
 function isPdfAttachment(item) {
   const type = String(item.contentType || '').split(';')[0].trim().toLowerCase();
@@ -19,7 +20,7 @@ function isPdfAttachment(item) {
 
 function isProductNameColumn(column) {
   const text = String(column || '');
-  return !/型号|规格/.test(text) && /品名|名称|产品/.test(text);
+  return !/型号|规格/.test(text) && /品名|名称|产品|商品/.test(text);
 }
 
 function today() {
@@ -130,6 +131,7 @@ Page({
     contractTableRows: [],
     contractFees: [],
     contractFeeTotal: '0',
+    contractTaxSummary: null,
     contractClauses: [],
     contractTotalAmount: '',
     contractTotalAmountCn: '',
@@ -200,6 +202,14 @@ Page({
     documentHasFees: false,
     documentBlankRows: 1,
     documentTotalAmount: '0',
+    documentTaxBasis: '',
+    documentTaxLines: [],
+    documentTaxSummary: null,
+    documentTaxEditableColumns: [],
+    documentSourceSales: [],
+    documentSourceSaleIndex: -1,
+    documentSourceTaxLines: null,
+    documentSourceSaleLoading: false,
     documentEditorReady: false,
     documentEditorSubmitting: false
   },
@@ -329,13 +339,17 @@ Page({
           content: String(item.content || '').trim() || '（未约定）'
         }));
       const feeSection = structuredSections.find(item => item && item.type === 'fees') || {};
-      const contractFees = (Array.isArray(feeSection.items) ? feeSection.items : []).map(item => ({
-        feeType: String(item.feeType || item.name || '其他费用'),
-        amount: String(item.amount || '0'),
-        remark: String(item.remark || '')
-      }));
-      const contractFeeTotal = Math.round(contractFees.reduce(
-        (sum, item) => sum + (parseFloat(item.amount) || 0), 0) * 100) / 100;
+      const contractPricing = readPricing(sData && sData.taxPricing);
+      const contractFees = (Array.isArray(feeSection.items) ? feeSection.items : []).map((item, rowIndex) => {
+        const priced = contractPricing && contractPricing.lines.find(line => line.lineType === 'FEE' && line.rowIndex === rowIndex);
+        return {
+          feeType: String(item.feeType || item.name || '其他费用'),
+          amount: String(priced ? priced.grossAmount : item.amount || '0'),
+          remark: String(item.remark || '')
+        };
+      });
+      const contractFeeTotal = contractPricing ? sumMoney(contractFees.map(item => item.amount))
+        : Math.round(contractFees.reduce((sum, item) => sum + (parseFloat(item.amount) || 0), 0) * 100) / 100;
       const fieldValue = key => {
         const field = structuredFields.find(item => item.key === key);
         return (field && field.value) || '';
@@ -415,6 +429,7 @@ Page({
         contractTableRows,
         contractFees,
         contractFeeTotal: String(contractFeeTotal),
+        contractTaxSummary: pricingSummary(contractPricing),
         contractClauses,
         contractTotalAmount: contractTable.summary && contractTable.summary.totalAmount
           ? String(contractTable.summary.totalAmount) : String(contract.amount || ''),
@@ -2480,6 +2495,17 @@ Page({
         ...item,
         sourceType: 'TEMPLATE'
       })));
+      const pricing = readPricing(this.data.sData && this.data.sData.taxPricing);
+      const isTaxReturn = !!pricing && documentType === 'RETURN_ORDER';
+      if (isTaxReturn) await this.loadBusinessDocuments('SALES_ORDER', true);
+      const documentSourceSales = isTaxReturn ? this.data.salesDocuments
+        .filter(item => item.taxPricing && ['ACKNOWLEDGED', 'INBOUNDED'].includes(item.status))
+        .map(item => ({ ...item, label: item.documentNo || String(item.id) })) : [];
+      if (isTaxReturn && !documentSourceSales.length) {
+        wx.showToast({ title: '请先确认原销售单，再创建退货单', icon: 'none' });
+        return;
+      }
+      this._sourceSaleSequence = (this._sourceSaleSequence || 0) + 1;
       this.setData({
         showDocumentEditor: true,
         documentEditorType: documentType,
@@ -2497,9 +2523,16 @@ Page({
         documentHasFees: false,
         documentBlankRows: 8,
         documentTotalAmount: '0',
+        documentTaxBasis: pricing ? pricing.basis : '',
+        documentTaxLines: [], documentTaxSummary: null, documentTaxEditableColumns: [],
+        documentSourceSales, documentSourceSaleIndex: -1, documentSourceTaxLines: null,
+        documentSourceSaleLoading: false,
         documentEditorReady: false,
         documentEditorSubmitting: false
-      }, () => this.applyDocumentTemplate(0));
+      }, () => {
+        this.applyDocumentTemplate(0);
+        if (documentSourceSales.length === 1) this.onDocumentSourceSaleChange({ detail: { value: 0 } });
+      });
     } catch (error) {
       wx.showToast({ title: error.message || '模板加载失败', icon: 'none' });
     } finally {
@@ -2511,6 +2544,29 @@ Page({
     const index = Number(e.detail.value);
     if (!Number.isInteger(index) || index < 0) return;
     this.applyDocumentTemplate(index);
+  },
+
+  async onDocumentSourceSaleChange(e) {
+    const index = Number(e.detail.value);
+    const source = this.data.documentSourceSales[index];
+    if (!source) return;
+    const sequence = this._sourceSaleSequence = (this._sourceSaleSequence || 0) + 1;
+    this.setData({ documentSourceSaleLoading: true, documentSourceSaleIndex: -1, documentSourceTaxLines: null });
+    try {
+      const { request } = require('../../utils/request');
+      const detail = await request({ url: `/trade-documents/${source.id}` });
+      if (sequence !== this._sourceSaleSequence || !this.data.showDocumentEditor) return;
+      const pricing = readPricing(detail && detail.content && detail.content.taxPricing);
+      if (!pricing) throw new Error('该销售单没有价税明细，请选择其他销售单');
+      this.setData({ documentSourceSaleIndex: index, documentSourceTaxLines: pricing.lines });
+      this.applyDocumentTemplate(this.data.documentTemplateIndex);
+    } catch (error) {
+      if (sequence === this._sourceSaleSequence) {
+        wx.showToast({ title: error.message || '原销售单加载失败', icon: 'none' });
+      }
+    } finally {
+      if (sequence === this._sourceSaleSequence) this.setData({ documentSourceSaleLoading: false });
+    }
   },
 
   applyDocumentTemplate(index) {
@@ -2526,8 +2582,19 @@ Page({
         return;
       }
       const contract = this.data.contract || {};
+      if (this.data.documentTaxBasis) {
+        if (!columns.some(isProductNameColumn)) columns.push('产品名称');
+        if (!columns.some(column => column.includes('规格'))) columns.push('规格');
+        if (!columns.some(column => column.includes('单位'))) columns.push('单位');
+        if (!columns.some(column => column.includes('数量'))) columns.push('数量');
+        if (!columns.some(column => column.includes('单价'))) columns.push('单价');
+        if (!columns.some(column => column.includes('金额'))) columns.push('金额');
+      }
       const rows = this.buildDocumentRows(columns);
       const rowTypes = this.builtDocumentRowTypes || rows.map(() => 'PRODUCT');
+      const taxLines = this.builtDocumentTaxLines || [];
+      const pricing = this.data.documentTaxBasis
+        ? inheritedPricing(columns, rows, taxLines, this.data.documentTaxBasis) : null;
       const totalAmount = this.calculateDocumentTotal(
         columns,
         rows,
@@ -2544,14 +2611,17 @@ Page({
         documentContractNo: contract.contractNo || String(contract.id || this.data.contractId || ''),
         documentDate: this.todayText(),
         documentColumns: columns,
-        documentRows: rows,
+        documentRows: pricing ? pricing.rows : rows,
         documentRowTypes: rowTypes,
         documentHasFees: rowTypes.some(type => type === 'FEE'),
         documentBlankRows: Math.max(
           rows.length,
           Number(templateContent.blankRows) || 8
         ),
-        documentTotalAmount: totalAmount,
+        documentTotalAmount: pricing ? pricing.summary.grossAmount : totalAmount,
+        documentTaxSummary: pricing ? pricing.summary : null,
+        documentTaxLines: taxLines.map(line => ({ ...line, taxLabel: taxLineLabel(line) })),
+        documentTaxEditableColumns: columns.map(column => column.includes('数量') ? 'quantity' : column.includes('备注') ? 'remark' : ''),
         documentEditorReady: true
       });
     } catch (error) {
@@ -2569,12 +2639,22 @@ Page({
     const sections = (this.data.sData && this.data.sData.sections) || [];
     const table = sections.find(item => item && item.type === 'table') || {};
     const sourceColumns = Array.isArray(table.columns) ? table.columns : [];
-    const sourceRows = (Array.isArray(table.rows) ? table.rows : []).filter(row =>
-      Array.isArray(row) && row.some(value => {
+    const pricing = readPricing(this.data.sData && this.data.sData.taxPricing);
+    const selectedSaleLines = this.data.documentSourceTaxLines;
+    const sourceLine = (lineType, rowIndex) => {
+      const line = pricing && pricing.lines.find(item => item.lineType === lineType && item.rowIndex === rowIndex);
+      if (!line || !selectedSaleLines) return line;
+      return selectedSaleLines.find(item => String(item.sourceLineId) === String(line.lineId)) || null;
+    };
+    const productEntries = (Array.isArray(table.rows) ? table.rows : []).map((row, index) => ({
+      row, line: sourceLine('PRODUCT', index)
+    })).filter(({ row, line }) =>
+      pricing ? !!line : Array.isArray(row) && row.some(value => {
         const text = String(value == null ? '' : value).trim();
         return text && text !== '0' && text !== '0.00';
       })
     );
+    const sourceRows = productEntries.map(entry => entry.row);
     const isModelColumn = column => String(column || '').includes('型号') && !String(column || '').includes('规格');
     const modelIndex = sourceColumns.findIndex(isModelColumn);
     if (modelIndex >= 0 && !columns.some(isModelColumn)
@@ -2585,21 +2665,26 @@ Page({
       const productIndex = columns.findIndex(isProductNameColumn);
       columns.splice(specificationIndex >= 0 ? specificationIndex : productIndex >= 0 ? productIndex + 1 : 0, 0, '型号');
     }
-    const rows = sourceRows.map((row, rowIndex) => columns.map(column =>
-      this.valueForDocumentColumn(column, rowIndex, sourceColumns, row)
+    const rows = productEntries.map(({ row, line }, rowIndex) => columns.map(column =>
+      line && column.includes('数量') ? String(line.quantity) : this.valueForDocumentColumn(column, rowIndex, sourceColumns, row)
     ));
     const rowTypes = rows.map(() => 'PRODUCT');
+    const taxLines = productEntries.map(entry => entry.line);
     const feeSection = sections.find(item => item && item.type === 'fees') || {};
-    (Array.isArray(feeSection.items) ? feeSection.items : []).forEach(item => {
+    (Array.isArray(feeSection.items) ? feeSection.items : []).forEach((item, index) => {
+      const line = sourceLine('FEE', index);
+      if (pricing && !line) return;
       const rowIndex = rows.length;
       rows.push(columns.map(column => this.valueForDocumentFeeColumn(column, rowIndex, item)));
       rowTypes.push('FEE');
+      taxLines.push(line);
     });
     if (rows.length === 0) {
       rows.push(columns.map(column => String(column).includes('序号') ? '1' : ''));
       rowTypes.push('PRODUCT');
     }
     this.builtDocumentRowTypes = rowTypes;
+    this.builtDocumentTaxLines = pricing ? taxLines : [];
     return rows;
   },
 
@@ -2672,6 +2757,14 @@ Page({
     rows[rowIndex][columnIndex] = e.detail.value;
 
     const columns = this.data.documentColumns;
+    if (this.data.documentTaxBasis) {
+      const editable = this.data.documentTaxEditableColumns[columnIndex];
+      if (!editable || (editable === 'quantity' && this.data.documentRowTypes[rowIndex] === 'FEE')) return;
+      const pricing = inheritedPricing(columns, rows, this.data.documentTaxLines, this.data.documentTaxBasis);
+      this.setData({ documentRows: pricing.rows, documentTaxSummary: pricing.summary,
+        documentTotalAmount: pricing.summary.grossAmount });
+      return;
+    }
     const quantityIndex = columns.findIndex(column => String(column).includes('数量'));
     const priceIndex = columns.findIndex(column => String(column).includes('单价'));
     const amountIndex = columns.findIndex(column => String(column).includes('金额'));
@@ -2692,6 +2785,7 @@ Page({
   },
 
   addDocumentRow() {
+    if (this.data.documentTaxBasis) return;
     const columns = this.data.documentColumns;
     if (columns.length === 0) return;
     const rows = this.data.documentRows.map(row => row.slice());
@@ -2718,11 +2812,17 @@ Page({
         return next;
       });
     const rowTypes = this.data.documentRowTypes.filter((_, rowIndex) => rowIndex !== index);
+    const taxLines = this.data.documentTaxLines.filter((_, rowIndex) => rowIndex !== index);
+    const pricing = this.data.documentTaxBasis
+      ? inheritedPricing(this.data.documentColumns, rows, taxLines, this.data.documentTaxBasis)
+      : null;
     this.setData({
-      documentRows: rows,
+      documentRows: pricing ? pricing.rows : rows,
       documentRowTypes: rowTypes,
       documentHasFees: rowTypes.some(type => type === 'FEE'),
-      documentTotalAmount: this.calculateDocumentTotal(
+      documentTaxLines: taxLines,
+      documentTaxSummary: pricing ? pricing.summary : null,
+      documentTotalAmount: pricing ? pricing.summary.grossAmount : this.calculateDocumentTotal(
         this.data.documentColumns,
         rows,
         0
@@ -2745,6 +2845,7 @@ Page({
 
   closeDocumentEditor() {
     if (this.data.documentEditorSubmitting) return;
+    this._sourceSaleSequence = (this._sourceSaleSequence || 0) + 1;
     this.setData({ showDocumentEditor: false });
   },
 
@@ -2753,7 +2854,8 @@ Page({
       documentEditorType, documentEditorLabel, documentTemplates, documentTemplateIndex,
       documentTitle, documentCompanyName, documentCounterpartyName, documentContractNo,
       documentDate, documentColumns, documentRows, documentRowTypes, documentBlankRows,
-      documentTotalAmount, createAsDraft
+      documentTotalAmount, documentTaxBasis, documentTaxLines, documentSourceSales,
+      documentSourceSaleIndex, documentSourceSaleLoading
     } = this.data;
     if (documentTemplateIndex < 0 || !documentTemplates[documentTemplateIndex]) {
       wx.showToast({ title: `请选择${documentEditorLabel}模板`, icon: 'none' });
@@ -2762,6 +2864,19 @@ Page({
     if (!documentTitle.trim()) {
       wx.showToast({ title: '请输入单据标题', icon: 'none' });
       return;
+    }
+    if (documentTaxBasis && documentEditorType === 'RETURN_ORDER'
+      && (documentSourceSaleLoading || documentSourceSaleIndex < 0)) {
+      wx.showToast({ title: '请选择原销售单', icon: 'none' });
+      return;
+    }
+    const taxPricing = documentTaxBasis ? inheritedReferences(documentTaxLines) : null;
+    if (taxPricing && !inheritedPricing(documentColumns, documentRows, documentTaxLines, documentTaxBasis).complete) {
+      wx.showToast({ title: '请核对单据商品数量', icon: 'none' });
+      return;
+    }
+    if (taxPricing && documentEditorType === 'RETURN_ORDER') {
+      taxPricing.sourceDocumentId = String(documentSourceSales[documentSourceSaleIndex].id);
     }
     const confirmed = await new Promise(resolve => {
       wx.showModal({
@@ -2794,7 +2909,8 @@ Page({
             rows: documentRows,
             rowTypes: documentRowTypes,
             blankRows: documentBlankRows,
-            totalAmount: documentTotalAmount
+            totalAmount: documentTotalAmount,
+            ...(taxPricing ? { taxPricing } : {})
           }
         }
       });

@@ -2,6 +2,20 @@ const { request } = require('../../utils/request');
 const { formatDateTime } = require('../../utils/datetime');
 const { downloadApiFile, uploadSignatureApiFile } = require('../../utils/fileTransfer');
 const { createPdfPreview } = require('../../utils/pdfPreview');
+const {
+  readPricing, pricingSummary, inheritedPricing, inheritedReferences, moneyLessOrEqual, subtractMoney, sumMoney, taxLineLabel
+} = require('../../utils/taxPricing');
+
+const DEDUCTION_OPTIONS = ['待确认', '全额抵扣', '不可抵扣', '部分抵扣'];
+
+function receiptCostPreview(rows) {
+  const applied = rows.map(row => row.mode !== 0 && moneyLessOrEqual(row.amount, row.taxAmount) ? row.amount : '0');
+  return {
+    deductibleAmount: sumMoney(applied),
+    costAmount: sumMoney(rows.map((row, index) => subtractMoney(row.grossAmount, applied[index]) || row.grossAmount)),
+    pending: rows.some(row => row.mode === 0)
+  };
+}
 
 Page({
   data: {
@@ -18,6 +32,9 @@ Page({
     warehousePickerTitle: '',
     warehousePickerTip: '',
     selectedWarehouseId: '',
+    deductionOptions: DEDUCTION_OPTIONS,
+    taxReceiptRows: [],
+    taxReceiptSummary: null,
     memo: '',
     memoDraft: '',
     memoPreview: '尚未记录，点击添加',
@@ -41,6 +58,10 @@ Page({
     draftRowTypes: [],
     draftBlankRows: 8,
     draftTotalAmount: '0',
+    draftTaxBasis: '',
+    draftTaxLines: [],
+    draftTaxSummary: null,
+    draftTaxEditableColumns: [],
     showSignatureEditor: false,
     signatureDecision: '',
     signatureWarehouseId: '',
@@ -109,6 +130,8 @@ Page({
       const content = (detail && detail.content) || {};
       const isReturnOrder = detail.documentType === 'RETURN_ORDER';
       const documentLabel = isReturnOrder ? '退货单' : '销售单';
+      const taxSummary = pricingSummary(content.taxPricing);
+      const purchaseCosts = Array.isArray(detail.purchaseTaxCosts) ? detail.purchaseTaxCosts : [];
       this.setData({
         detail: {
           ...detail,
@@ -118,6 +141,12 @@ Page({
           contractNo: content.contractNo || '—',
           date: content.date || String(detail.createdAt || '').slice(0, 10),
           totalAmount: content.totalAmount || '0',
+          taxSummary,
+          purchaseTaxCostSummary: purchaseCosts.length ? {
+            costAmount: sumMoney(purchaseCosts.map(item => item.costAmount)),
+            deductibleAmount: sumMoney(purchaseCosts.map(item => item.deductibleAmount)),
+            pending: purchaseCosts.some(item => item.status === 'PENDING')
+          } : null,
           preparedByName: content.preparedByName || '—',
           reviewedByName: content.reviewedByName || ''
         },
@@ -379,6 +408,9 @@ Page({
     const rowTypes = rows.map((_, index) => (
       Array.isArray(content.rowTypes) && content.rowTypes[index] === 'FEE' ? 'FEE' : 'PRODUCT'
     ));
+    const snapshot = readPricing(content.taxPricing);
+    const sourceLines = snapshot ? rows.map((_, index) => snapshot.lines.find(line => line.rowIndex === index)) : [];
+    const summary = pricingSummary(snapshot);
     this.setData({
       showDraftEditor: true,
       draftTitle: content.title || this.data.documentLabel,
@@ -390,7 +422,11 @@ Page({
       draftRows: rows.length > 0 ? rows : [columns.map(column => String(column).includes('序号') ? '1' : '')],
       draftRowTypes: rows.length > 0 ? rowTypes : ['PRODUCT'],
       draftBlankRows: Math.max(Number(content.blankRows) || 8, rows.length),
-      draftTotalAmount: String(content.totalAmount || '0')
+      draftTotalAmount: summary ? summary.grossAmount : String(content.totalAmount || '0'),
+      draftTaxBasis: snapshot ? snapshot.basis : '',
+      draftTaxLines: sourceLines.map(line => line ? { ...line, taxLabel: taxLineLabel(line) } : null),
+      draftTaxSummary: summary,
+      draftTaxEditableColumns: columns.map(column => column.includes('数量') ? 'quantity' : column.includes('备注') ? 'remark' : '')
     });
   },
 
@@ -416,6 +452,14 @@ Page({
     if (!rows[rowIndex] || columnIndex < 0) return;
     rows[rowIndex][columnIndex] = e.detail.value;
     const columns = this.data.draftColumns;
+    if (this.data.draftTaxBasis) {
+      const editable = this.data.draftTaxEditableColumns[columnIndex];
+      if (!editable || (editable === 'quantity' && this.data.draftRowTypes[rowIndex] === 'FEE')) return;
+      const pricing = inheritedPricing(columns, rows, this.data.draftTaxLines, this.data.draftTaxBasis);
+      this.setData({ draftRows: pricing.rows, draftTaxSummary: pricing.summary,
+        draftTotalAmount: pricing.summary.grossAmount });
+      return;
+    }
     const quantityIndex = columns.findIndex(column => String(column).includes('数量'));
     const priceIndex = columns.findIndex(column => String(column).includes('单价'));
     const amountIndex = columns.findIndex(column => String(column).includes('金额'));
@@ -432,6 +476,7 @@ Page({
   },
 
   addDraftRow() {
+    if (this.data.draftTaxBasis) return;
     const columns = this.data.draftColumns;
     if (columns.length === 0) return;
     const rows = this.data.draftRows.map(row => row.slice());
@@ -452,8 +497,12 @@ Page({
       return next;
     });
     const rowTypes = this.data.draftRowTypes.filter((_, rowIndex) => rowIndex !== index);
-    this.setData({ draftRows: rows, draftRowTypes: rowTypes,
-      draftTotalAmount: this.calculateDraftTotal(this.data.draftColumns, rows) });
+    const taxLines = this.data.draftTaxLines.filter((_, rowIndex) => rowIndex !== index);
+    const pricing = this.data.draftTaxBasis
+      ? inheritedPricing(this.data.draftColumns, rows, taxLines, this.data.draftTaxBasis) : null;
+    this.setData({ draftRows: pricing ? pricing.rows : rows, draftRowTypes: rowTypes,
+      draftTaxLines: taxLines, draftTaxSummary: pricing ? pricing.summary : null,
+      draftTotalAmount: pricing ? pricing.summary.grossAmount : this.calculateDraftTotal(this.data.draftColumns, rows) });
   },
 
   calculateDraftTotal(columns, rows) {
@@ -472,6 +521,14 @@ Page({
       wx.showToast({ title: `请输入${this.data.documentLabel}名称`, icon: 'none' });
       return;
     }
+    const taxPricing = this.data.draftTaxBasis ? inheritedReferences(this.data.draftTaxLines) : null;
+    if (taxPricing && !inheritedPricing(this.data.draftColumns, this.data.draftRows,
+      this.data.draftTaxLines, this.data.draftTaxBasis).complete) {
+      wx.showToast({ title: '请核对单据商品数量', icon: 'none' });
+      return;
+    }
+    const source = this.data.detail?.content?.taxPricing?.sourceDocumentId;
+    if (taxPricing && source) taxPricing.sourceDocumentId = String(source);
     try {
       this.setData({ draftSaving: true });
       await request({
@@ -487,7 +544,8 @@ Page({
           rows: this.data.draftRows,
           rowTypes: this.data.draftRowTypes,
           blankRows: this.data.draftBlankRows,
-          totalAmount: this.data.draftTotalAmount
+          totalAmount: this.data.draftTotalAmount,
+          ...(taxPricing ? { taxPricing } : {})
         } }
       });
       this.setData({ showDraftEditor: false });
@@ -755,8 +813,23 @@ Page({
   openWarehousePicker(mode, title, tip) {
     if (this.data.receiving || this.data.publishing) return;
     this._warehouseMode = mode;
+    const content = this.data.detail?.content || {};
+    const snapshot = mode === 'INBOUND' && !this.data.isReturnOrder ? readPricing(content.taxPricing) : null;
+    const nameColumn = (content.columns || []).findIndex(column => !/型号|规格/.test(column) && /品名|名称|产品|商品/.test(column));
+    const taxReceiptRows = snapshot ? snapshot.lines.filter(line => line.lineType === 'PRODUCT').map(line => ({
+      rowIndex: line.rowIndex,
+      name: (content.rows?.[line.rowIndex] || [])[nameColumn] || `商品第 ${line.rowIndex + 1} 行`,
+      taxAmount: String(line.taxAmount),
+      grossAmount: String(line.grossAmount),
+      mode: Number(line.taxAmount) === 0 ? 2 : 0,
+      amount: '0'
+    })) : [];
     this.setData({ showWarehousePicker: true, warehousePickerTitle: title,
-      warehousePickerTip: tip, selectedWarehouseId: '' });
+      warehousePickerTip: tip, selectedWarehouseId: '', taxReceiptRows,
+      taxReceiptSummary: taxReceiptRows.length ? {
+        purchasePayable: String(snapshot.grossAmount),
+        ...receiptCostPreview(taxReceiptRows)
+      } : null });
     return this.loadWarehouses();
   },
 
@@ -770,6 +843,36 @@ Page({
     this.setData({ selectedWarehouseId: String(e.currentTarget.dataset.id) });
   },
 
+  onTaxDeductionChange(e) {
+    const index = Number(e.currentTarget.dataset.index);
+    const field = e.currentTarget.dataset.field;
+    const current = this.data.taxReceiptRows[index];
+    if (!current) return;
+    const mode = field === 'amount' ? current.mode : Number(e.detail.value);
+    if (!Number.isInteger(mode) || mode < 0 || mode >= DEDUCTION_OPTIONS.length) return;
+    const amount = field === 'amount' ? String(e.detail.value).trim()
+      : mode === 1 ? current.taxAmount : mode === 3 ? '' : '0';
+    const taxReceiptRows = this.data.taxReceiptRows.map((row, i) => i === index ? { ...row, mode, amount } : row);
+    this.setData({ taxReceiptRows, taxReceiptSummary: {
+      ...this.data.taxReceiptSummary,
+      ...receiptCostPreview(taxReceiptRows)
+    } });
+  },
+
+  taxDeductionFields(decision) {
+    const rows = this.data.taxReceiptRows;
+    if (decision !== 'INBOUND' || !rows.length) return {};
+    const invalid = rows.find(row => row.mode !== 0 && !moneyLessOrEqual(row.amount, row.taxAmount));
+    if (invalid) throw new Error(`${invalid.name}的抵扣金额需为 0 至 ¥${invalid.taxAmount}，最多两位小数`);
+    return {
+      taxDeductions: JSON.stringify(rows.map(row => ({
+        rowIndex: row.rowIndex,
+        status: row.mode === 0 ? 'PENDING' : 'CONFIRMED',
+        deductibleAmount: row.mode === 0 ? '0' : row.amount
+      })))
+    };
+  },
+
   createWarehouse() {
     wx.navigateTo({ url: '/pages/inventory/inventory' });
   },
@@ -779,6 +882,10 @@ Page({
     const warehouse = this.data.warehouses.find(item => String(item.id) === this.data.selectedWarehouseId);
     if (!warehouse) return;
     const mode = this._warehouseMode;
+    if (mode === 'INBOUND') {
+      try { this.taxDeductionFields('INBOUND'); }
+      catch (error) { wx.showToast({ title: error.message, icon: 'none' }); return; }
+    }
     this.closeWarehousePicker();
     if (mode === 'SET_OUTBOUND') {
       this.saveOutboundWarehouse(warehouse.id);
@@ -945,7 +1052,8 @@ Page({
         filePath,
         {
           decision: this.data.signatureDecision,
-          warehouseId: this.data.signatureWarehouseId
+          warehouseId: this.data.signatureWarehouseId,
+          ...this.taxDeductionFields(this.data.signatureDecision)
         }
       );
       this.signatureCanvas = null;
@@ -980,7 +1088,7 @@ Page({
       const detail = await request({
         url: `/trade-documents/${this.data.id}/receive`,
         method: 'POST',
-        data: { decision, warehouseId, reason }
+        data: { decision, warehouseId, reason, ...this.taxDeductionFields(decision) }
       });
       this.setData({ detail: { ...this.data.detail, ...detail }, items: detail.items || this.data.items });
       wx.showToast({

@@ -79,7 +79,7 @@
             <view class="pending-badge">{{contract.statusText}}</view>
           </view>
           <view class="contract-summary">
-            <view><text>合同金额</text><view class="summary-strong">¥{{contract.amountText}}</view></view>
+            <view><text>{{contract.taxSummary ? '合同价税合计' : '合同金额'}}</text><view class="summary-strong">¥{{contract.amountText}}</view></view>
             <view><text>合同期限</text><view class="summary-strong">{{contract.startDate || '—'}} 至 {{contract.endDate || '—'}}</view></view>
           </view>
           <view class="card-actions">

@@ -19,7 +19,7 @@
     </view>
     <view class="ch-name">{{contractName}}</view>
     <view class="ch-party">与 {{counterpartyName}} 的合同</view>
-    <view class="contract-amount-summary" wx:if="{{contract}}"><view><view class="contract-amount-label">销售单累计金额</view><view class="contract-amount-number">¥{{contract.salesAmountText}}</view></view><view><view class="contract-amount-label">合同金额</view><view class="contract-amount-number">¥{{contract.contractAmountText}}</view></view></view>
+    <view class="contract-amount-summary" wx:if="{{contract}}"><view><view class="contract-amount-label">销售单累计金额</view><view class="contract-amount-number">¥{{contract.salesAmountText}}</view></view><view><view class="contract-amount-label">{{contractTaxSummary ? '合同价税合计' : '合同金额'}}</view><view class="contract-amount-number">¥{{contract.contractAmountText}}</view></view></view>
     <view class="contract-amount-note" wx:if="{{contract}}">退货 ¥{{contract.returnAmountText}} · 净销售 ¥{{contract.netSalesAmountText}}</view>
   </view>
 
@@ -132,7 +132,12 @@
             <text>{{item.feeType}}</text><text>¥{{item.amount}}</text><text>{{item.remark || '—'}}</text>
           </view>
           <view class="pdf-fee-total">费用小计：¥{{contractFeeTotal}}</view>
-          <view class="pdf-fee-grand">合同总额：¥{{contract.amount}}</view>
+          <view class="pdf-fee-grand" wx:if="{{!contractTaxSummary}}">合同总额：¥{{contract.amount}}</view>
+        </view>
+        <view class="pdf-fee-section" wx:if="{{contractTaxSummary}}">
+          <view class="pdf-fee-total">不含税金额：¥{{contractTaxSummary.netAmount}}</view>
+          <view class="pdf-fee-total">税额：¥{{contractTaxSummary.taxAmount}}</view>
+          <view class="pdf-fee-grand">合同价税合计：¥{{contractTaxSummary.grossAmount}}</view>
         </view>
         <view class="pdf-clause-content" wx:for="{{contractClauses}}" wx:key="label">
           <view class="pdf-clause-title">{{item.label}}</view>
@@ -385,6 +390,13 @@
         </picker>
       </view>
 
+      <view class="document-edit-card" wx:if="{{documentSourceSales.length}}">
+        <view class="document-form-label">原销售单</view>
+        <picker mode="selector" range="{{documentSourceSales}}" range-key="label" value="{{documentSourceSaleIndex}}" bindchange="onDocumentSourceSaleChange">
+          <view class="document-template-picker">{{documentSourceSaleLoading ? '加载价税明细中…' : (documentSourceSaleIndex < 0 ? '请选择原销售单' : documentSourceSales[documentSourceSaleIndex].label)}} ▾</view>
+        </picker>
+      </view>
+
       <block wx:if="{{documentEditorReady}}">
         <view class="document-edit-card">
           <view class="document-form-label">{{documentEditorLabel}}名称</view>
@@ -420,26 +432,32 @@
 
         <view class="document-edit-card">
           <view class="document-edit-section-head">
-            <view><view class="document-edit-section-title">商品明细</view><view class="document-edit-hint">左右滑动可编辑全部列</view></view>
+            <view><view class="document-edit-section-title">商品明细</view><view class="document-edit-hint">{{documentTaxSummary ? '沿用合同' + documentTaxSummary.basisLabel + '，可修改数量和备注' : '左右滑动可编辑全部列'}}</view></view>
           </view>
           <scroll-view class="document-table-scroll" scroll-x enable-flex>
-            <view class="document-edit-table" style="width: {{documentColumns.length * 190 + 78}}rpx;">
+            <view class="document-edit-table" style="width: {{(documentColumns.length + (documentTaxBasis ? 1 : 0)) * 190 + 78}}rpx;">
               <view class="document-edit-table-row header">
                 <view class="document-edit-cell" wx:for="{{documentColumns}}" wx:key="*this">{{item}}</view>
+                <view wx:if="{{documentTaxBasis}}" class="document-edit-cell">税率／征收率</view>
                 <view class="document-edit-cell action"></view>
               </view>
               <view class="document-edit-table-row {{documentRowTypes[rowIndex] === 'FEE' ? 'fee-row' : ''}}" wx:for="{{documentRows}}" wx:for-item="row" wx:for-index="rowIndex" wx:key="rowIndex">
                 <view class="document-edit-cell" wx:for="{{documentColumns}}" wx:for-item="column" wx:for-index="columnIndex" wx:key="*this">
-                  <input class="document-cell-input" value="{{row[columnIndex]}}" data-row="{{rowIndex}}" data-col="{{columnIndex}}" bindinput="onDocumentCellInput"/>
+                  <input class="document-cell-input" value="{{row[columnIndex]}}" data-row="{{rowIndex}}" data-col="{{columnIndex}}" disabled="{{!!documentTaxBasis && (!documentTaxEditableColumns[columnIndex] || (documentRowTypes[rowIndex] === 'FEE' && documentTaxEditableColumns[columnIndex] === 'quantity'))}}" bindinput="onDocumentCellInput"/>
                 </view>
+                <view wx:if="{{documentTaxBasis}}" class="document-edit-cell">{{documentTaxLines[rowIndex].taxLabel || '—'}}</view>
                 <view class="document-edit-cell action"><view class="document-row-delete" data-index="{{rowIndex}}" bindtap="deleteDocumentRow">×</view></view>
               </view>
             </view>
           </scroll-view>
           <view class="document-fee-hint" wx:if="{{documentHasFees}}">浅橙色行为合同费用项，计入金额但不进入库存。</view>
-          <view class="document-row-add" bindtap="addDocumentRow">＋ 添加商品行</view>
+          <view class="document-row-add" wx:if="{{!documentTaxBasis}}" bindtap="addDocumentRow">＋ 添加商品行</view>
+          <block wx:if="{{documentTaxSummary}}">
+            <view class="document-total-field"><view class="document-total-label">不含税金额：</view><view class="document-total-value">¥{{documentTaxSummary.netAmount}}</view></view>
+            <view class="document-total-field"><view class="document-total-label">税额：</view><view class="document-total-value">¥{{documentTaxSummary.taxAmount}}</view></view>
+          </block>
           <view class="document-total-field" wx:if="{{documentEditorType === 'SALES_ORDER' || documentEditorType === 'RETURN_ORDER'}}">
-            <view class="document-total-label">合计：</view>
+            <view class="document-total-label">{{documentTaxBasis ? '价税合计：' : '合计：'}}</view>
             <view class="document-total-value">¥{{documentTotalAmount}}</view>
           </view>
         </view>

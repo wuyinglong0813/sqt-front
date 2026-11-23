@@ -39,7 +39,7 @@ Page({
       const nextOverview = { ...(overview || this.data.overview) };
       nextOverview.balances = (nextOverview.balances || []).map(item => ({
         ...item,
-        unitPriceText: Number(item.unitPrice || 0).toFixed(2),
+        unitPriceText: Number(item.unitPrice || 0).toFixed(6).replace(/(\.\d{2}\d*?)0+$/, '$1'),
         inventoryAmountText: Number(item.inventoryAmount || 0).toFixed(2)
       }));
       const nextWarehouses = warehouses || [];
@@ -85,7 +85,7 @@ Page({
     const item = this.data.visibleBalances[Number(e.currentTarget.dataset.index)];
     if (!item) return;
     wx.showModal({ title: '库存明细', showCancel: false, confirmText: '知道了',
-      content: `商品：${item.productName}\n型号：${item.model || '无型号'}\n规格：${item.specification || '无规格'}\n仓库：${item.warehouseName}\n库存数量：${item.quantity} ${item.baseUnit}\n成本单价：¥${item.unitPriceText} / ${item.baseUnit}\n库存金额：¥${item.inventoryAmountText}\n备注：${item.remark || '—'}` });
+      content: `商品：${item.productName}\n型号：${item.model || '无型号'}\n规格：${item.specification || '无规格'}\n仓库：${item.warehouseName}\n库存数量：${item.quantity} ${item.baseUnit}\n平均单位成本：¥${item.unitPriceText} / ${item.baseUnit}\n库存总成本：¥${item.inventoryAmountText}\n备注：${item.remark || '—'}` });
   },
 
   async deleteBalance(e) {

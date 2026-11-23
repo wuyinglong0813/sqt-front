@@ -21,6 +21,16 @@
       <view class="hero-row"><view>{{detail.companyName}} → {{detail.counterpartyName}}</view><view class="status {{detail.status === 'DRAFT' ? 'draft' : (detail.status === 'REJECTED' ? 'rejected' : '')}}">{{detail.statusText}}</view></view>
     </view>
 
+    <view wx:if="{{detail.taxSummary}}" class="document-tax-card">
+      <view><text>不含税金额</text><text>¥{{detail.taxSummary.netAmount}}</text></view>
+      <view><text>税额</text><text>¥{{detail.taxSummary.taxAmount}}</text></view>
+      <view class="document-tax-total"><text>价税合计</text><text>¥{{detail.taxSummary.grossAmount}}</text></view>
+    </view>
+    <view wx:if="{{detail.purchaseTaxCostSummary}}" class="document-tax-card">
+      <view><text>入库成本</text><text>仅本企业可见</text></view>
+      <view><text>已确认抵扣额</text><text>¥{{detail.purchaseTaxCostSummary.deductibleAmount}}</text></view>
+      <view class="document-tax-total"><text>{{detail.purchaseTaxCostSummary.pending ? '暂估入库成本' : '本次入库成本'}}</text><text>¥{{detail.purchaseTaxCostSummary.costAmount}}</text></view>
+    </view>
     <view class="document-pdf-reader">
       <view class="document-pdf-page" wx:for="{{pdfPreviewPages}}" wx:key="pageNumber">
         <image class="document-pdf-image" wx:if="{{item.filePath && !item.error}}" src="{{item.filePath}}" mode="widthFix" lazy-load="{{true}}" data-page="{{item.pageNumber}}" binderror="onDocumentPreviewImageError" bindtap="viewPdf"/>
@@ -44,9 +54,27 @@
       <view class="warehouse-state" wx:if="{{warehousesLoading}}">正在加载仓库…</view>
       <view class="warehouse-state" wx:elif="{{warehousesError}}"><text>{{warehousesError}}</text><button bindtap="retryWarehouses">重新加载</button></view>
       <view class="warehouse-state" wx:elif="{{!warehouses.length}}"><view class="warehouse-empty-icon">仓</view><view class="warehouse-empty-title">还没有仓库</view><view>创建仓库后返回，即可继续办理</view></view>
-      <scroll-view class="warehouse-list" scroll-y wx:else>
+      <scroll-view class="warehouse-list {{taxReceiptSummary ? 'with-tax-cost' : ''}}" scroll-y wx:else>
         <view class="warehouse-option {{selectedWarehouseId == item.id ? 'selected' : ''}}" wx:for="{{warehouses}}" wx:key="id" data-id="{{item.id}}" bindtap="selectWarehouse"><view class="warehouse-option-icon">仓</view><view class="warehouse-option-name">{{item.name}}</view><view class="warehouse-radio">{{selectedWarehouseId == item.id ? '✓' : ''}}</view></view>
       </scroll-view>
+      <view class="warehouse-tax-card" wx:if="{{taxReceiptSummary}}">
+        <view class="warehouse-tax-head"><text>入库成本</text><text>仅本企业可见</text></view>
+        <view class="warehouse-tax-row"><text>采购应付</text><text>¥{{taxReceiptSummary.purchasePayable}}</text></view>
+        <scroll-view class="warehouse-tax-lines" scroll-y>
+          <view class="warehouse-tax-line" wx:for="{{taxReceiptRows}}" wx:key="rowIndex">
+            <view class="warehouse-tax-row"><text>{{item.name}}</text><text>税额 ¥{{item.taxAmount}}</text></view>
+            <view class="warehouse-tax-row">
+              <text>进项税抵扣</text>
+              <picker mode="selector" range="{{deductionOptions}}" value="{{item.mode}}" data-index="{{index}}" data-field="mode" bindchange="onTaxDeductionChange">
+                <view class="warehouse-tax-picker">{{deductionOptions[item.mode]}} ⌄</view>
+              </picker>
+            </view>
+            <view wx:if="{{item.mode === 3}}" class="warehouse-tax-row"><text>可抵扣金额（元）</text><input type="digit" value="{{item.amount}}" placeholder="0.00" data-index="{{index}}" data-field="amount" bindinput="onTaxDeductionChange"/></view>
+          </view>
+        </scroll-view>
+        <view class="warehouse-tax-row"><text>已确认抵扣额</text><text>¥{{taxReceiptSummary.deductibleAmount}}</text></view>
+        <view class="warehouse-tax-row warehouse-tax-cost"><text>{{taxReceiptSummary.pending ? '暂估入库成本' : '本次入库成本'}}</text><text>¥{{taxReceiptSummary.costAmount}}</text></view>
+      </view>
       <view class="warehouse-footer"><button class="warehouse-create" bindtap="createWarehouse">＋ 新建仓库</button><button class="warehouse-confirm" disabled="{{warehousesLoading || warehousesError || !selectedWarehouseId}}" bindtap="confirmWarehouse">确认选择</button></view>
     </view>
   </view>
@@ -106,18 +134,23 @@
       </view>
       <view class="card edit-card">
         <view class="section-title">商品明细</view>
-        <view class="edit-hint">左右滑动可编辑全部列</view>
+        <view class="edit-hint">{{draftTaxSummary ? '沿用合同' + draftTaxSummary.basisLabel + '，可修改数量和备注' : '左右滑动可编辑全部列'}}</view>
         <scroll-view class="draft-table-scroll" scroll-x>
-          <view class="draft-table" style="width: {{draftColumns.length * 190 + 78}}rpx;">
-            <view class="draft-table-row header"><view wx:for="{{draftColumns}}" wx:key="*this">{{item}}</view><view class="action"></view></view>
+          <view class="draft-table" style="width: {{(draftColumns.length + (draftTaxBasis ? 1 : 0)) * 190 + 78}}rpx;">
+            <view class="draft-table-row header"><view wx:for="{{draftColumns}}" wx:key="*this">{{item}}</view><view wx:if="{{draftTaxBasis}}">税率／征收率</view><view class="action"></view></view>
             <view class="draft-table-row {{draftRowTypes[rowIndex] === 'FEE' ? 'fee-row' : ''}}" wx:for="{{draftRows}}" wx:for-item="row" wx:for-index="rowIndex" wx:key="rowIndex">
-              <view wx:for="{{draftColumns}}" wx:for-item="column" wx:for-index="columnIndex" wx:key="*this"><input value="{{row[columnIndex]}}" data-row="{{rowIndex}}" data-col="{{columnIndex}}" bindinput="onDraftCellInput"/></view>
+              <view wx:for="{{draftColumns}}" wx:for-item="column" wx:for-index="columnIndex" wx:key="*this"><input value="{{row[columnIndex]}}" data-row="{{rowIndex}}" data-col="{{columnIndex}}" disabled="{{!!draftTaxBasis && (!draftTaxEditableColumns[columnIndex] || (draftRowTypes[rowIndex] === 'FEE' && draftTaxEditableColumns[columnIndex] === 'quantity'))}}" bindinput="onDraftCellInput"/></view>
+              <view wx:if="{{draftTaxBasis}}">{{draftTaxLines[rowIndex].taxLabel || '—'}}</view>
               <view class="action"><text data-index="{{rowIndex}}" bindtap="deleteDraftRow">×</text></view>
             </view>
           </view>
         </scroll-view>
-        <view class="add-row" bindtap="addDraftRow">＋ 添加商品行</view>
-        <view class="draft-total">合计：<text>¥{{draftTotalAmount}}</text></view>
+        <view class="add-row" wx:if="{{!draftTaxBasis}}" bindtap="addDraftRow">＋ 添加商品行</view>
+        <block wx:if="{{draftTaxSummary}}">
+          <view class="draft-total">不含税金额：<text>¥{{draftTaxSummary.netAmount}}</text></view>
+          <view class="draft-total">税额：<text>¥{{draftTaxSummary.taxAmount}}</text></view>
+        </block>
+        <view class="draft-total">{{draftTaxBasis ? '价税合计：' : '合计：'}}<text>¥{{draftTotalAmount}}</text></view>
       </view>
       <view class="draft-editor-safe"></view>
     </scroll-view>

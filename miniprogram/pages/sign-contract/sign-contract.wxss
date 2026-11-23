@@ -68,6 +68,15 @@ page { background: #f4f8fd; }
 /* 产品表格 */
 .table-scroll { width: 100%; }
 .table-wrap { min-width: 100%; }
+.tax-basis-row { align-items: center; background: #eaf4ff; border-radius: 10rpx; color: #294660; display: flex; font-size: 25rpx; gap: 12rpx; justify-content: space-between; margin: 10rpx 0; padding: 10rpx; }
+.tax-basis-options { display: flex; gap: 4rpx; }
+.tax-basis-options button { background: transparent; border: 0; border-radius: 7rpx; color: #526c84; font-size: 23rpx; line-height: 50rpx; margin: 0; padding: 0 9rpx; }
+.tax-basis-options button::after { border: 0; }
+.tax-basis-options button.selected { background: #fff; color: #1672c8; font-weight: 600; }
+.tax-table-tip { color: #627a90; font-size: 22rpx; margin: 8rpx 0; }
+.tax-treatment { color: #276cac; display: flex; align-items: center; justify-content: center; }
+.tax-rate-input { align-items: center; background: #f0f7ff; border-radius: 6rpx; color: #32658f; display: flex; font-size: 22rpx; gap: 4rpx; padding: 0 10rpx; }
+.tax-rate-input input { flex: 1; height: 56rpx; min-width: 0; text-align: right; }
 .table-scrollbar { align-items: center; display: flex; height: 34rpx; margin: 7rpx 5rpx 1rpx; position: relative; }
 .table-scrollbar-track { background: #e9eef4; border-radius: 7rpx; height: 10rpx; position: relative; width: 100%; }
 .table-scrollbar-thumb { align-items: center; background: linear-gradient(90deg,#62b2ff,#3498ff); border-radius: 7rpx; box-shadow: 0 2rpx 7rpx rgba(52,152,255,.28); display: flex; height: 12rpx; justify-content: center; position: absolute; top: -1rpx; }

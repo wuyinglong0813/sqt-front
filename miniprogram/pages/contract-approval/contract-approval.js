@@ -1,6 +1,7 @@
 const { request } = require('../../utils/request');
 const { formatDateTime, submissionText } = require('../../utils/datetime');
 const { contractStatus } = require('../../utils/contractStatus');
+const { contractPricingSummary, amountLines } = require('../../utils/taxPricing');
 const {
   downloadChunkedApiFile,
   localFileReady,
@@ -114,6 +115,7 @@ Page({
         companyId: String(item.viewerCounterpartyCompanyId || item.companyId || ''),
         companyName: item.viewerCounterpartyName || item.counterpartyName || '往来公司',
         ...contractStatus({ ...item, status: item.status || 'PENDING' }),
+        taxSummary: contractPricingSummary(item.terms),
         amountText: money(item.amount),
         createdDate: formatDateTime(item.createdAt)
       }));
@@ -286,7 +288,7 @@ Page({
     if (!contract || !contract.id) return;
     wx.showModal({
       title: '进入合同签署',
-      content: `即将签署合同“${contract.name}”\n金额：¥${contract.amountText}\n\n双方完成电子签署后合同才会生效。`,
+      content: `即将签署合同“${contract.name}”\n${amountLines(contract.taxSummary || contractPricingSummary(contract.terms), contract.amountText)}\n\n双方完成电子签署后合同才会生效。`,
       confirmText: '去签署',
       success: res => {
         if (!res.confirm) return;

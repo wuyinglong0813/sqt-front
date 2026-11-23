@@ -35,6 +35,7 @@ function harness({ signing, action = {}, permissions = ['all'], syncResult = nul
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../pages/contract-preview/contract-preview.js'), 'utf8'), {
     Page: value => { page = value; }, wx, getApp: () => app, setTimeout: () => 0, clearTimeout() {},
     require: id => id.endsWith('/request') ? { request }
+      : id.endsWith('/taxPricing') ? require('../utils/taxPricing')
       : id.endsWith('/signingContinuation') ? require('../utils/signingContinuation')
       : id.endsWith('/chineseCurrency') ? require('../utils/chineseCurrency')
       : id.endsWith('/retail') ? require('../utils/retail') : {}
@@ -55,6 +56,7 @@ function listHarness(file, records) {
     setInterval: callback => { poll = callback; return 1; },
     clearInterval: () => { poll = null; },
     require: id => {
+      if (id.endsWith('/taxPricing')) return require('../utils/taxPricing');
       if (id.endsWith('/contractStatus')) return require('../utils/contractStatus');
       if (id.endsWith('/datetime')) return require('../utils/datetime');
       if (id.endsWith('/request')) return { request: async options => {

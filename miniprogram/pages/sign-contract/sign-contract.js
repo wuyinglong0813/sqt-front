@@ -6,12 +6,16 @@ const {
   numberToChineseCurrency,
   reorderClauses
 } = require('../../utils/chineseCurrency');
+const {
+  TAX_OPTIONS, taxSetting, calculateLine, convertQuote, basisLabel, pricedAmount, totals,
+  readPricing, amountLines
+} = require('../../utils/taxPricing');
 
 const FEE_TYPE_OPTIONS = ['运费', '装卸费', '包装费', '服务费', '其他费用'];
 
 function isProductNameColumn(column) {
   const text = String(column || '');
-  return !/型号|规格/.test(text) && /品名|名称|产品/.test(text);
+  return !/型号|规格/.test(text) && /品名|名称|产品|商品/.test(text);
 }
 
 function newClientRequestId() {
@@ -32,6 +36,55 @@ function contractTotalChanges(productTotal, feeItems) {
     feeTotalAmount: String(feeTotal),
     totalAmount: String(grandTotal),
     totalAmountCn: numberToChineseCurrency(grandTotal)
+  };
+}
+
+function taxFormState(data) {
+  const {
+    taxBasis, tableRows, feeItems, taxProductSettings,
+    quantityColumnIndex, priceColumnIndex, amountColumnIndex, productColumnIndex
+  } = data;
+  if (!taxBasis) return {};
+  const lines = [];
+  const errors = [];
+  function priceLine(lineType, rowIndex, setting, quantity, quoteUnitPrice) {
+    const { key, rate } = setting || taxSetting();
+    const line = calculateLine({
+      lineType, rowIndex, taxTreatment: key, taxRate: rate, quantity, quoteUnitPrice
+    }, taxBasis);
+    if (line) lines.push(line);
+    else errors.push(lineType === 'PRODUCT' ? `请核对商品第 ${rowIndex + 1} 行的数量、单价、税率`
+      : `请核对费用第 ${rowIndex + 1} 行的金额、税率`);
+    return line;
+  }
+  const rows = tableRows.map((row, rowIndex) => {
+    const next = row.slice();
+    const name = String(row[productColumnIndex] || '').trim();
+    const hasAmount = [quantityColumnIndex, priceColumnIndex, amountColumnIndex].some(index => {
+      const value = String(row[index] || '').trim();
+      return value && Number(value) !== 0;
+    });
+    if (!name && !hasAmount) return next;
+    if (!name) {
+      errors.push(`请填写商品第 ${rowIndex + 1} 行的产品名称`);
+      return next;
+    }
+    const line = priceLine('PRODUCT', rowIndex, taxProductSettings[rowIndex], row[quantityColumnIndex], row[priceColumnIndex]);
+    if (amountColumnIndex >= 0) next[amountColumnIndex] = line ? pricedAmount(line, taxBasis) : '';
+    return next;
+  });
+  feeItems.forEach((fee, rowIndex) => priceLine('FEE', rowIndex, fee.tax, '1', fee.amount));
+  const summary = totals(lines);
+  return {
+    tableRows: rows,
+    taxLines: lines,
+    taxSummary: summary,
+    taxErrors: errors,
+    taxPriceLabel: basisLabel(taxBasis),
+    productTotalAmount: totals(lines.filter(line => line.lineType === 'PRODUCT')).grossAmount,
+    feeTotalAmount: totals(lines.filter(line => line.lineType === 'FEE')).grossAmount,
+    totalAmount: summary.grossAmount,
+    totalAmountCn: numberToChineseCurrency(Number(summary.grossAmount))
   };
 }
 
@@ -60,6 +113,14 @@ Page({
     amountColumnIndex: 5,
     amountAutoCalculated: true,
     tableTotalHint: '',
+    taxOptions: TAX_OPTIONS,
+    taxSupported: false,
+    taxBasis: '',
+    taxPriceLabel: '',
+    taxProductSettings: [],
+    taxLines: [],
+    taxSummary: null,
+    taxErrors: [],
     feeTypeOptions: FEE_TYPE_OPTIONS,
     feeItems: [],
     activeFeeTypeIndex: -1,
@@ -189,12 +250,22 @@ Page({
         tableSection && tableSection.rows
       );
       const total = calcTableTotal(normalizedTable.rows, normalizedTable.columns);
+      const savedTax = readPricing(content.taxPricing);
+      const tableMetadata = this.tableColumnMetadata(normalizedTable.columns);
+      const taxProductSettings = normalizedTable.rows.map((_, index) => {
+        const line = savedTax && savedTax.lines.find(item => item.lineType === 'PRODUCT' && item.rowIndex === index);
+        return line ? taxSetting(line.taxTreatment, line.taxRate) : taxSetting();
+      });
       const feeItems = feeSection && Array.isArray(feeSection.items)
-        ? feeSection.items.map(item => ({
-          feeType: String(item.feeType || item.name || '运费'),
-          amount: String(item.amount || '0'),
-          remark: String(item.remark || '')
-        }))
+        ? feeSection.items.map((item, index) => {
+          const line = savedTax && savedTax.lines.find(entry => entry.lineType === 'FEE' && entry.rowIndex === index);
+          return {
+            feeType: String(item.feeType || item.name || '运费'),
+            amount: String(line ? line.quoteUnitPrice : item.amount || '0'),
+            remark: String(item.remark || ''),
+            tax: line ? taxSetting(line.taxTreatment, line.taxRate) : taxSetting()
+          };
+        })
         : [];
       const feeTotal = calcFeeTotal(feeItems);
       const grandTotal = Math.round((total.totalAmount + feeTotal) * 100) / 100;
@@ -208,7 +279,7 @@ Page({
         templateIndex = templates.length - 1;
         this.setData({ templates });
       }
-      this.setData({
+      const changes = {
         tableActiveRow: -1, tableActiveCol: -1, tableFocusRow: -1, tableFocusCol: -1,
         counterpartyName: contract.viewerCounterpartyName || contract.counterpartyName || '',
         counterpartyCompanyId: String(contract.viewerCounterpartyCompanyId || contract.counterpartyCompanyId || ''),
@@ -223,7 +294,10 @@ Page({
           columns: normalizedTable.columns
         } : null,
         tableRows: total.rows,
-        ...this.tableColumnMetadata(normalizedTable.columns),
+        ...tableMetadata,
+        taxBasis: savedTax ? savedTax.basis : '',
+        taxProductSettings,
+        taxLines: [], taxSummary: null, taxErrors: [],
         feeItems,
         productTotalAmount: String(total.totalAmount),
         feeTotalAmount: String(feeTotal),
@@ -231,7 +305,8 @@ Page({
         totalAmountCn: numberToChineseCurrency(grandTotal),
         clauses: clauses.map(clause => ({ title: clause.title || '', content: clause.content || '' })),
         hasTemplate: true
-      }, () => this.measureTableScrollbar());
+      };
+      this.setData({ ...changes, ...taxFormState(changes) }, () => this.measureTableScrollbar());
       wx.setNavigationBarTitle({ title: '修改合同' });
     } catch (error) {
       wx.showToast({ title: error.message || '合同加载失败', icon: 'none' });
@@ -275,14 +350,22 @@ Page({
     );
     const result = calcTableTotal(normalizedTable.rows, normalizedTable.columns);
 
-    this.setData({
+    const tableMetadata = this.tableColumnMetadata(normalizedTable.columns);
+    if (this.data.editMode && this.data.taxBasis && !tableMetadata.taxSupported) {
+      wx.showToast({ title: '请选择含有产品、数量、单价和金额列的模板', icon: 'none' });
+      return;
+    }
+    const changes = {
       templateIndex: idx,
       tableActiveRow: -1, tableActiveCol: -1, tableFocusRow: -1, tableFocusCol: -1,
       contractName: this.data.contractName || (content.title || '购销合同'),
       fields,
       tableSection: tableSection ? { title: tableSection.title, columns: normalizedTable.columns } : null,
       tableRows: result.rows,
-      ...this.tableColumnMetadata(normalizedTable.columns),
+      ...tableMetadata,
+      taxBasis: tableMetadata.taxSupported ? this.data.taxBasis : '',
+      taxProductSettings: result.rows.map(() => taxSetting()),
+      taxLines: [], taxSummary: null, taxErrors: [],
       feeItems: [],
       productTotalAmount: String(result.totalAmount),
       feeTotalAmount: '0',
@@ -290,7 +373,8 @@ Page({
       totalAmountCn: result.totalAmountCn,
       clauses: clauses.map(c => ({ title: c.title || '', content: c.content || '' })),
       hasTemplate: true
-    }, () => this.measureTableScrollbar());
+    };
+    this.setData({ ...changes, ...taxFormState(changes) }, () => this.measureTableScrollbar());
   },
 
   normalizeSigningTable(columns, rows) {
@@ -307,17 +391,68 @@ Page({
   },
 
   tableColumnMetadata(columns) {
+    const productColumnIndex = columns.findIndex(isProductNameColumn);
     const quantityColumnIndex = findContractColumn(columns, ['数量']);
     const priceColumnIndex = findContractColumn(columns, ['单价']);
     const amountColumnIndex = findContractColumn(columns, ['金额']);
     const amountAutoCalculated = quantityColumnIndex >= 0 && priceColumnIndex >= 0;
     return {
-      productColumnIndex: columns.findIndex(isProductNameColumn),
+      productColumnIndex,
+      taxSupported: productColumnIndex >= 0 && amountAutoCalculated && amountColumnIndex >= 0,
       quantityColumnIndex, priceColumnIndex, amountColumnIndex, amountAutoCalculated,
       tableTotalHint: amountAutoCalculated
         ? '商品合计按数量 × 单价计算'
         : amountColumnIndex >= 0 ? '金额列可直接填写，商品合计按金额列相加' : '未设置金额或数量、单价列，商品合计为 0'
     };
+  },
+
+  onTaxBasisChange(e) {
+    const taxBasis = e.currentTarget.dataset.basis;
+    const previous = this.data.taxBasis;
+    if (!this.data.taxSupported || !['GROSS', 'NET'].includes(taxBasis) || previous === taxBasis) return;
+    const priceIndex = this.data.priceColumnIndex;
+    const tableRows = this.data.tableRows.map((row, index) => {
+      const next = row.slice();
+      if (previous) next[priceIndex] = convertQuote(row[priceIndex], (this.data.taxProductSettings[index] || taxSetting()).rate, taxBasis);
+      return next;
+    });
+    const feeItems = this.data.feeItems.map(item => ({
+      ...item,
+      amount: previous ? convertQuote(item.amount, item.tax && item.tax.rate, taxBasis) : item.amount
+    }));
+    const changes = { taxBasis, tableRows, feeItems };
+    Object.assign(changes, taxFormState({ ...this.data, ...changes }));
+    const apply = () => this.setData(changes, () => this.measureTableScrollbar());
+    const hasPrices = this.data.tableRows.some(row => Number(row[priceIndex]) > 0)
+      || this.data.feeItems.some(item => Number(item.amount) > 0);
+    if (!hasPrices || !previous) {
+      apply();
+      return;
+    }
+    wx.showModal({
+      title: '切换报价方式',
+      content: this.data.taxErrors.length || changes.taxErrors.length
+        ? '已填写税率的单价会换算，待填写税率的单价按新报价方式解释。'
+        : `换算前价税合计 ¥${this.data.totalAmount}，换算后 ¥${changes.totalAmount}。`,
+      success: result => { if (result.confirm) apply(); }
+    });
+  },
+
+  onTaxSettingChange(e) {
+    const { kind, index, field } = e.currentTarget.dataset;
+    const rowIndex = Number(index);
+    const isFee = kind === 'FEE';
+    const current = isFee ? this.data.feeItems[rowIndex]?.tax : this.data.taxProductSettings[rowIndex];
+    if (!current || !this.data.taxBasis) return;
+    const selected = TAX_OPTIONS[Number(e.detail.value)];
+    const next = field === 'rate'
+      ? taxSetting(current.key, normalizeNumericText(e.detail.value))
+      : selected && taxSetting(selected.key, current.rateRequired ? current.rate : '');
+    if (!next) return;
+    const changes = isFee
+      ? { feeItems: this.data.feeItems.map((item, i) => i === rowIndex ? { ...item, tax: next } : item) }
+      : { taxProductSettings: this.data.taxProductSettings.map((item, i) => i === rowIndex ? next : item) };
+    this.setData({ ...changes, ...taxFormState({ ...this.data, ...changes }) });
   },
 
   onContractNameInput(e) { this.setData({ contractName: e.detail.value }); },
@@ -583,6 +718,11 @@ Page({
           && (!keyword || String(item[columnIndex === modelIndex ? 'model' : 'specification'] || '').toLowerCase().includes(keyword)))
         .slice(0, 8);
     }
+    if (this.data.taxBasis && [quantityIndex, priceIndex, productIndex].includes(columnIndex)) {
+      delete changes[`tableRows[${rowIndex}][${columnIndex}]`];
+      delete changes[`tableRows[${rowIndex}][${amountIndex}]`];
+      Object.assign(changes, taxFormState(this.data));
+    }
     this.setData(changes);
     return value;
   },
@@ -681,14 +821,14 @@ Page({
     const amountIndex = this.tableColumnIndex('amount');
     if (amountIndex >= 0) newRow[amountIndex] = '0';
     const rows = [...this.data.tableRows, newRow];
-    this.recalcTable(rows);
+    this.recalcTable(rows, { taxProductSettings: this.data.taxProductSettings.concat(taxSetting()) });
   },
 
   deleteTableRow(e) {
     const index = Number(e.currentTarget.dataset.index);
     if (this.data.tableRows.length <= 1) return;
     const rows = this.data.tableRows.filter((_, i) => i !== index);
-    this.recalcTable(rows);
+    this.recalcTable(rows, { taxProductSettings: this.data.taxProductSettings.filter((_, i) => i !== index) });
     if (this.data.tableActiveRow >= 0) {
       const row = Math.min(rows.length - 1, this.data.tableActiveRow > index
         ? this.data.tableActiveRow - 1 : this.data.tableActiveRow);
@@ -696,21 +836,24 @@ Page({
     }
   },
 
-  recalcTable(rows) {
+  recalcTable(rows, overrides = {}) {
     const columns = (this.data.tableSection && this.data.tableSection.columns) || [];
     const result = calcTableTotal(rows, columns);
-    this.setData({
+    const changes = {
+      ...overrides,
       tableRows: result.rows,
       ...contractTotalChanges(result.totalAmount, this.data.feeItems)
-    });
+    };
+    this.setData({ ...changes, ...taxFormState({ ...this.data, ...changes }) });
   },
 
   addFeeItem() {
-    const feeItems = this.data.feeItems.concat([{ feeType: '运费', amount: '0', remark: '' }]);
+    const feeItems = this.data.feeItems.concat([{ feeType: '运费', amount: '0', remark: '', tax: taxSetting() }]);
     this.setData({
       feeItems,
       activeFeeTypeIndex: feeItems.length - 1,
-      ...contractTotalChanges(this.data.productTotalAmount, feeItems)
+      ...contractTotalChanges(this.data.productTotalAmount, feeItems),
+      ...taxFormState({ ...this.data, feeItems })
     });
   },
 
@@ -739,7 +882,8 @@ Page({
     const feeItems = this.data.feeItems.map((item, itemIndex) => (
       itemIndex === index ? { ...item, [field]: value } : item
     ));
-    this.setData({ feeItems, ...contractTotalChanges(this.data.productTotalAmount, feeItems) });
+    this.setData({ feeItems, ...contractTotalChanges(this.data.productTotalAmount, feeItems),
+      ...taxFormState({ ...this.data, feeItems }) });
     return value;
   },
 
@@ -749,7 +893,8 @@ Page({
     this.setData({
       feeItems,
       activeFeeTypeIndex: -1,
-      ...contractTotalChanges(this.data.productTotalAmount, feeItems)
+      ...contractTotalChanges(this.data.productTotalAmount, feeItems),
+      ...taxFormState({ ...this.data, feeItems })
     });
   },
 
@@ -771,19 +916,23 @@ Page({
         const feeItems = this.data.feeItems.concat([{
           feeType: value,
           amount: amountIndex >= 0 ? String(row[amountIndex] || '0') : '0',
-          remark: remarkIndex >= 0 ? String(row[remarkIndex] || '') : ''
+          remark: remarkIndex >= 0 ? String(row[remarkIndex] || '') : '',
+          tax: this.data.taxProductSettings[rowIndex] || taxSetting()
         }]);
         const rows = this.data.tableRows.length > 1
           ? this.data.tableRows.filter((_, index) => index !== rowIndex)
           : [new Array(((this.data.tableSection && this.data.tableSection.columns) || []).length).fill('')];
         const resultRows = calcTableTotal(rows,
           (this.data.tableSection && this.data.tableSection.columns) || []);
-        this.setData({
+        const changes = {
           tableRows: resultRows.rows,
+          taxProductSettings: this.data.tableRows.length > 1
+            ? this.data.taxProductSettings.filter((_, index) => index !== rowIndex) : [taxSetting()],
           feeItems,
           productSuggestions: [],
           ...contractTotalChanges(resultRows.totalAmount, feeItems)
-        });
+        };
+        this.setData({ ...changes, ...taxFormState({ ...this.data, ...changes }) });
       }
     });
   },
@@ -892,21 +1041,32 @@ Page({
     const { templates, templateIndex, contractName, fields, tableSection, tableRows, feeItems,
       productTotalAmount, feeTotalAmount, totalAmount, clauses,
       counterpartyName, counterpartyCompanyId, role, clientRequestId, editMode, contractId,
-      submitting } = this.data;
+      submitting, taxBasis, taxPriceLabel, taxSummary } = this.data;
     if (submitting) return;
     if (templateIndex < 0) { wx.showToast({ title: '请选择合同模板', icon: 'none' }); return; }
     if (!contractName.trim()) { wx.showToast({ title: '请输入合同名称', icon: 'none' }); return; }
+    const pricing = taxBasis ? taxFormState(this.data) : null;
+    if (pricing && (pricing.taxErrors.length || !pricing.taxLines.length)) {
+      wx.showToast({ title: pricing.taxErrors[0] || '请填写商品或费用明细', icon: 'none' });
+      return;
+    }
 
     const total = parseFloat(totalAmount) || 0;
     // 构建完整合同 JSON 存入 terms
     const contractContent = JSON.stringify({
       title: contractName.trim(),
       fields: fields.map(f => ({ ...f })),
+      ...(pricing ? { taxPricing: { version: 1, basis: taxBasis, lines: pricing.taxLines } } : {}),
       sections: [
         ...(tableSection ? [{
           title: tableSection.title,
           type: 'table',
-          columns: [...tableSection.columns],
+          columns: tableSection.columns.map((column, index) => {
+            if (!pricing) return column;
+            if (index === this.data.priceColumnIndex) return `${taxPriceLabel}(元)`;
+            if (index === this.data.amountColumnIndex) return taxBasis === 'NET' ? '不含税金额(元)' : '含税金额(元)';
+            return column;
+          }),
           rows: tableRows.map(row => tableSection.columns.map((column, index) => {
             const value = row[index];
             return value == null ? '' : String(value);
@@ -933,7 +1093,7 @@ Page({
     const res = await new Promise(r => {
       wx.showModal({
         title: editMode ? '确认重新发起' : '确认签订',
-        content: `即将与 ${counterpartyName} ${editMode ? '重新发起' : '签订'}合同\n金额：¥${totalAmount}\n模板：${templates[templateIndex].name}\n\n提交后由双方依次完成电子签署，全部签完后生效`,
+        content: `即将与 ${counterpartyName} ${editMode ? '重新发起' : '签订'}合同\n${amountLines(taxSummary, totalAmount)}\n模板：${templates[templateIndex].name}\n\n提交后由双方依次完成电子签署，全部签完后生效`,
         success: r
       });
     });

@@ -16,7 +16,9 @@ function harness(request) {
     let definition;
     vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), {
       Page: d => { definition = d; }, getApp: () => app, wx,
-      require: id => id.endsWith('/retail') ? module.exports : {}
+      require: id => id.endsWith('/retail') ? module.exports
+        : id.endsWith('/taxPricing') ? require('../utils/taxPricing')
+        : id.endsWith('/retailTaxPricing') ? require('../utils/retailTaxPricing') : {}
     });
     const p = { ...definition, data: structuredClone(definition.data) };
     p.setData = values => Object.entries(values).forEach(([key, value]) => {

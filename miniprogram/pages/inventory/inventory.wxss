@@ -42,8 +42,8 @@ button::after { border: 0; }
 .quantity-cell { color: #2586e2; font-weight: 600; width: 150rpx; word-break: break-all; }
 .unit-cell { width: 80rpx; }
 .specification-cell { width: 180rpx; }
-.price-cell { width: 180rpx; word-break: break-all; }
-.amount-cell { width: 200rpx; word-break: break-all; }
+.price-cell { width: 216rpx; word-break: break-all; }
+.amount-cell { width: 210rpx; word-break: break-all; }
 .remark-cell { width: 260rpx; }
 .specification-cell, .remark-cell { display: block; line-height: 66rpx; text-overflow: ellipsis; white-space: nowrap; }
 .table-footer { color: #8c9aac; font-size: 20rpx; padding-top: 16rpx; text-align: center; }

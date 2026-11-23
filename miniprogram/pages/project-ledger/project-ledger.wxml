@@ -27,9 +27,9 @@
       </view>
       <view class="project-description" wx:if="{{item.description}}">{{item.description}}</view>
       <view class="amount-grid">
-        <view><label>采购成本</label><text>¥{{item.purchaseCostText}}</text></view>
-        <view><label>销售收入</label><text>¥{{item.salesIncomeText}}</text></view>
-        <view><label>预计毛利</label><text class="{{item.estimatedProfit < 0 ? 'negative' : ''}}">¥{{item.estimatedProfitText}}</text></view>
+        <view><label>采购合同额</label><text>¥{{item.purchaseCostText}}</text></view>
+        <view><label>销售合同额</label><text>¥{{item.salesIncomeText}}</text></view>
+        <view><label>合同金额差额</label><text class="{{item.estimatedProfit < 0 ? 'negative' : ''}}">¥{{item.estimatedProfitText}}</text></view>
       </view>
     </view>
   </view>
@@ -48,9 +48,9 @@
         <view class="close" bindtap="closeProject">×</view>
       </view>
       <view class="summary-grid">
-        <view><label>采购成本</label><text>¥{{activeProject.purchaseCostText}}</text></view>
-        <view><label>销售收入</label><text>¥{{activeProject.salesIncomeText}}</text></view>
-        <view><label>预计毛利</label><text class="{{activeProject.estimatedProfit < 0 ? 'negative' : ''}}">¥{{activeProject.estimatedProfitText}}</text></view>
+        <view><label>采购合同额</label><text>¥{{activeProject.purchaseCostText}}</text></view>
+        <view><label>销售合同额</label><text>¥{{activeProject.salesIncomeText}}</text></view>
+        <view><label>合同金额差额</label><text class="{{activeProject.estimatedProfit < 0 ? 'negative' : ''}}">¥{{activeProject.estimatedProfitText}}</text></view>
       </view>
       <view class="detail-tabs">
         <view class="detail-tab {{projectTab === 'ledger' ? 'active' : ''}}" data-tab="ledger" bindtap="selectProjectTab">台账明细</view>

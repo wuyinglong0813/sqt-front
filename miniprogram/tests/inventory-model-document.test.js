@@ -12,7 +12,8 @@ function harness(sourceColumns, sourceRows, targetColumns) {
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../pages/contract-preview/contract-preview.js'), 'utf8'), {
     Page: value => { page = value; },
     wx: { showToast() {}, showLoading() {}, hideLoading() {}, showModal: options => options.success({ confirm: true }) },
-    require: id => id.endsWith('/request') ? { request: async options => { requests.push(options); return {}; } } : {}
+    require: id => id.endsWith('/request') ? { request: async options => { requests.push(options); return {}; } }
+      : id.endsWith('/taxPricing') ? require('../utils/taxPricing') : {}
   });
   page.setData = update => Object.assign(page.data, update);
   page.currentCompanyName = () => '供方企业';

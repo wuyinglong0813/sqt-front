@@ -19,6 +19,7 @@ function harness(name) {
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, `../pages/${name}/${name}.js`), 'utf8'), {
     Page: definition => { page = definition; }, wx, setTimeout() {},
     require: id => {
+      if (id.endsWith('/taxPricing')) return require('../utils/taxPricing');
       if (id.endsWith('/chineseCurrency')) return currency;
       if (id.endsWith('/request')) return { request: async options => { calls.push(options); return { id: '99' }; } };
       throw new Error(`Unexpected require ${id}`);
@@ -153,6 +154,25 @@ test('contract creation allows manual amount when quantity or unit price was rem
   const write = h.calls.find(call => call.url === '/contracts');
   assert.equal(write.data.amount, 25.5);
   assert.deepEqual(JSON.parse(write.data.terms).sections[0].rows[0], ['定制服务', '25.5', '2026-10-24']);
+});
+
+test('tax pricing keeps the chosen quote and sends the confirmed gross settlement', async () => {
+  const h = harness('sign-contract');
+  const content = template(['产品名称', '型号', '数量', '单价', '金额'], [['球阀', 'DN25', '100', '120', '0']]);
+  h.page.data.templates = [{ id: '1', name: '购销合同', content: JSON.stringify(content) }];
+  h.page.selectTemplate(0);
+  h.page.onTaxBasisChange(event({ basis: 'NET' }));
+  h.page.onTaxSettingChange(event({ kind: 'PRODUCT', index: 0, field: 'rate' }, '13'));
+  assert.equal(h.page.data.totalAmount, '13560.00');
+  await h.page.onSubmit();
+  const write = h.calls.find(call => call.url === '/contracts');
+  const terms = JSON.parse(write.data.terms);
+  assert.equal(write.data.amount, 13560);
+  assert.deepEqual(terms.sections[0].rows[0], ['球阀', 'DN25', '100', '120', '12000.00']);
+  assert.equal(terms.taxPricing.basis, 'NET');
+  assert.deepEqual(terms.taxPricing.lines.map(({ rowIndex, taxRate, grossAmount }) =>
+    ({ rowIndex, taxRate, grossAmount })), [{ rowIndex: 0, taxRate: '13', grossAmount: '13560.00' }]);
+  assert.match(h.modals[0].content, /价税合计：¥13560\.00/);
 });
 
 test('inventory selection distinguishes models with the same specification and saves both columns', async () => {

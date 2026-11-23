@@ -21,6 +21,7 @@ function harness(platform = 'windows') {
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../pages/sign-contract/sign-contract.js'), 'utf8'), {
     Page: definition => { page = definition; }, wx, Date: Clock, setTimeout() {},
     require: id => {
+      if (id.endsWith('/taxPricing')) return require('../utils/taxPricing');
       if (id.endsWith('/chineseCurrency')) return currency;
       throw new Error(`Unexpected require ${id}`);
     }

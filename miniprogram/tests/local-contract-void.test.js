@@ -27,6 +27,7 @@ function harness(handler = async () => ({})) {
       Page: value => { result = value; }, wx, getApp: () => app, getCurrentPages: () => [],
       setTimeout: () => 0, clearTimeout() {},
       require: id => {
+        if (id.endsWith('/taxPricing')) return require('../utils/taxPricing');
         if (id.endsWith('/request')) return { request: async value => { calls.push(value); return handler(value); } };
         if (id.endsWith('/signingContinuation')) return continuation;
         if (id.endsWith('/companyContext')) return require('../utils/companyContext');

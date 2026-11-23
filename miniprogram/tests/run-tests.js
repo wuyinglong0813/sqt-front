@@ -1682,8 +1682,8 @@ test('inventory balance displays unit price and inventory amount', () => {
   const template = fs.readFileSync(path.join(pageDir, 'inventory.wxml'), 'utf8');
   assert.ok(script.includes('unitPriceText'));
   assert.ok(script.includes('inventoryAmountText'));
-  assert.ok(template.includes('成本单价'));
-  assert.ok(template.includes('库存金额'));
+  assert.ok(template.includes('平均单位成本'));
+  assert.ok(template.includes('库存总成本'));
 });
 
 test('home company switching uses the custom switcher instead of a native action sheet', () => {
