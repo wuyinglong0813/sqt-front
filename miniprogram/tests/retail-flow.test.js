@@ -67,6 +67,74 @@ test('retail editing and submission keep model separate from specification', asy
   assert.equal(item.model, 'YJV');
   assert.equal(item.specification, '3×2.5mm²');
 });
+test('a sales product row can use a warehouse item alongside a manually entered row', async () => {
+  const customerId = '2098123456789012345';
+  const selected = { id: '2098123456789012346', productName: '闸阀', model: 'Z42H',
+    specification: 'DN100', baseUnit: '台', quantity: '20' };
+  const env = harness(async ({ url, method }) => {
+    if (url === `/retail/customers/${customerId}`) return { name: '线下客户', canManageStock: false };
+    if (url === '/inventory/products?limit=50&keyword=') return [{ ...selected, id: '5', model: 'Z41H' }, selected];
+    if (url === '/inventory/products?limit=50&keyword=Z42H') return [selected];
+    if (method === 'POST') return { id: '42', status: 'DRAFT' };
+    assert.fail(`Unexpected request ${url}`);
+  });
+  const form = env.page('pages/retail-order-form/retail-order-form.js');
+  await form.onLoad({ customerId });
+  form.addItem({ currentTarget: { dataset: {} } });
+  assert.equal(form.data.items.length, 2);
+  const input = (index, field, value) => form.onItemInput({ currentTarget: { dataset: { index, field } }, detail: { value } });
+  input(0, 'productName', '切割片');
+  input(0, 'baseUnit', '片');
+  input(0, 'quantity', '1');
+  input(0, 'unitPrice', '4');
+  input(1, 'quantity', '2');
+  input(1, 'unitPrice', '7.25');
+
+  await form.openInventoryPicker({ currentTarget: { dataset: { key: form.data.items[1].key } } });
+  assert.equal(form.data.inventoryProducts.length, 2);
+  form.onInventoryKeyword({ detail: { value: 'Z42H' } });
+  await form.searchInventory();
+  assert.equal(form.data.inventoryProducts.length, 1);
+  form.selectInventoryProduct({ currentTarget: { dataset: { id: selected.id } } });
+
+  assert.equal(form.data.totalText, '18.50');
+  await form.save({ currentTarget: { dataset: { confirm: '1' } } });
+  const order = env.calls.find(call => call.method === 'POST' && call.url.endsWith('/documents'));
+  assert.equal(order.data.items[0].productName, '切割片');
+  const line = order.data.items[1];
+  for (const field of ['productName', 'model', 'specification', 'baseUnit']) {
+    assert.equal(line[field], selected[field], field);
+  }
+  assert.equal(line.quantity, '2');
+  assert.equal(line.unitPrice, '7.25');
+  assert.equal(env.calls.at(-1).data.warehouseId, null);
+});
+test('closing the warehouse selector discards the previous row lookup when another row opens it', async () => {
+  let finishFirstLookup;
+  const firstLookup = new Promise(resolve => { finishFirstLookup = resolve; });
+  let lookups = 0;
+  const env = harness(({ url }) => {
+    if (url.startsWith('/retail/customers/')) return { name: '线下客户', canManageStock: true };
+    if (url === '/warehouses') return [{ id: '3', name: '主仓' }];
+    assert.match(url, /^\/inventory\/products\?/);
+    return ++lookups === 1 ? firstLookup : [{ id: '2', productName: '新结果', baseUnit: '箱' }];
+  });
+  const form = env.page('pages/retail-order-form/retail-order-form.js');
+  await form.onLoad({ customerId: '42' });
+  form.addItem({ currentTarget: { dataset: {} } });
+  const [first, second] = form.data.items;
+  const firstOpening = form.openInventoryPicker({ currentTarget: { dataset: { key: first.key } } });
+  form.closeInventoryPicker();
+  await form.openInventoryPicker({ currentTarget: { dataset: { key: second.key } } });
+  finishFirstLookup([{ id: '1', productName: '旧结果', baseUnit: '片' }]);
+  await firstOpening;
+
+  assert.equal(form.data.inventoryProducts[0].id, '2');
+  form.selectInventoryProduct({ currentTarget: { dataset: { id: '2' } } });
+  assert.equal(form.data.items[0].productName, '');
+  assert.equal(form.data.items[1].productName, '新结果');
+  assert.equal(form.data.items[1].baseUnit, '箱');
+});
 test('a failed confirmation retains the draft and retries the same document', async () => {
   let attempts = 0;
   const env = harness(async o => {

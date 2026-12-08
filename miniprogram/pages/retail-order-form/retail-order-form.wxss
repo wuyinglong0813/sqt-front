@@ -1,1 +1,98 @@
 @import "../../styles/retail.wxss";
+
+.retail-product-heading { margin-bottom: 20rpx; }
+.retail-product-heading .retail-title { border-left: 5rpx solid #3498ff; padding-left: 12rpx; }
+.retail-product-heading .retail-sub { margin: 0; }
+.retail-product-scroll { width: 100%; }
+.retail-product-table { width: 1276rpx; }
+.retail-product-row { display: flex; align-items: center; border-bottom: 1rpx solid #e6edf7; }
+.retail-product-header {
+  min-height: 64rpx;
+  border-radius: 10rpx 10rpx 0 0;
+  background: #eaf4ff;
+  color: #2484df;
+  font-size: 24rpx;
+  font-weight: 600;
+  text-align: center;
+}
+.retail-product-cell { box-sizing: border-box; flex: none; min-width: 0; padding: 6rpx 4rpx; }
+.retail-product-name { width: 188rpx; }
+.retail-product-model { width: 132rpx; }
+.retail-product-specification { width: 174rpx; }
+.retail-product-unit { width: 98rpx; }
+.retail-product-quantity { width: 122rpx; }
+.retail-product-price { width: 148rpx; }
+.retail-product-amount { width: 150rpx; }
+.retail-product-remark { width: 184rpx; }
+.retail-product-action { width: 80rpx; }
+.retail-product-input, .retail-product-result {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 58rpx;
+  padding: 0 8rpx;
+  background: #f5f8fd;
+  border-radius: 8rpx;
+  font-size: 24rpx;
+  text-align: center;
+}
+.retail-product-number, .retail-product-result { text-align: right; }
+.retail-product-result {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  background: #edf5ff;
+  color: #216aba;
+  overflow-wrap: anywhere;
+}
+.retail-product-select, .retail-product-remove, .retail-stock-close {
+  margin: 0 auto;
+  padding: 0 12rpx;
+  font-size: 24rpx;
+  line-height: 54rpx;
+}
+.retail-product-select, .retail-stock-close { background: transparent; color: #2479cf; }
+.retail-product-remove { background: #fff1f1; color: #c95151; font-size: 32rpx; }
+.retail-product-add {
+  margin-top: 16rpx;
+  border: 1rpx dashed #3498ff;
+  border-radius: 10rpx;
+  background: #eaf4ff;
+  color: #2479cf;
+  font-size: 26rpx;
+  line-height: 64rpx;
+}
+
+.retail-stock-mask {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 20;
+  display: flex;
+  align-items: flex-end;
+  background: rgba(18, 38, 59, .42);
+}
+.retail-stock-picker {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 28rpx 28rpx calc(28rpx + env(safe-area-inset-bottom));
+  border-radius: 28rpx 28rpx 0 0;
+  background: #fff;
+}
+.retail-stock-close { margin: 0; }
+.retail-stock-search { display: flex; align-items: center; gap: 12rpx; margin: 20rpx 0 12rpx; }
+.retail-stock-search input { flex: 1; min-width: 0; height: 76rpx; font-size: 26rpx; }
+.retail-stock-search button { width: auto; margin: 0; padding: 0 24rpx; line-height: 76rpx; }
+.retail-stock-results { height: 44vh; }
+.retail-stock-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+  padding: 20rpx 4rpx;
+  border-bottom: 1rpx solid #e6edf7;
+}
+.retail-stock-item .retail-name { font-size: 28rpx; }
+.retail-stock-quantity { max-width: 42%; color: #216aba; font-size: 24rpx; text-align: right; overflow-wrap: anywhere; }
+.retail-stock-error { margin: 16rpx 0 0; }

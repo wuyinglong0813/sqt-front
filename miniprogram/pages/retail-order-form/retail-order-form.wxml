@@ -16,7 +16,46 @@
         <picker range="{{quoteOptions}}" range-key="label" value="{{taxBasisIndex}}" bindchange="changeTaxBasis" disabled="{{saving}}"><view class="retail-picker">{{quoteOptions[taxBasisIndex].label}} ⌄</view></picker>
       </view>
     <view class="retail-note" wx:if="{{isReturn}}"><view class="retail-head"><view>原{{terms.order}}：{{originalDocumentNo}}</view><view class="retail-link" wx:if="{{!id}}" bindtap="changeOriginal">重选</view></view>填写本次退货数量，未填写的商品不退货。金额按累计退货数量计算，可能包含舍入尾差。</view>
-      <view class="retail-card" wx:for="{{items}}" wx:key="key" wx:for-index="index">
+      <view class="retail-card" wx:if="{{documentType === 'SALES_ORDER'}}">
+        <view class="retail-head retail-product-heading">
+          <view class="retail-title">商品明细</view>
+          <text class="retail-sub">左右滑动查看各列</text>
+        </view>
+        <scroll-view class="retail-product-scroll" scroll-x enhanced bounces="{{false}}" show-scrollbar="{{true}}">
+          <view class="retail-product-table">
+            <view class="retail-product-row retail-product-header">
+              <view class="retail-product-cell retail-product-name">品名 *</view>
+              <view class="retail-product-cell retail-product-model">型号</view>
+              <view class="retail-product-cell retail-product-specification">规格</view>
+              <view class="retail-product-cell retail-product-unit">单位 *</view>
+              <view class="retail-product-cell retail-product-quantity">数量 *</view>
+              <view class="retail-product-cell retail-product-price">单价（元）*</view>
+              <view class="retail-product-cell retail-product-amount">金额（元）</view>
+              <view class="retail-product-cell retail-product-remark">明细备注</view>
+              <view class="retail-product-cell retail-product-action"></view>
+            </view>
+            <block wx:for="{{items}}" wx:key="key" wx:for-index="index">
+              <view class="retail-product-row" id="retail-product-row-{{index}}" wx:if="{{item.lineType !== 'FEE'}}">
+                <view class="retail-product-cell retail-product-name">
+                  <input class="retail-product-input" value="{{item.productName}}" placeholder="输入品名" data-index="{{index}}" data-key="{{item.key}}" data-field="productName" bindinput="onItemInput" maxlength="128" disabled="{{saving}}" always-embed="{{iosTableInputs}}" adjust-position="{{!iosTableInputs}}" bindkeyboardheightchange="revealItemInput"/>
+                  <button class="retail-product-select" data-key="{{item.key}}" bindtap="openInventoryPicker" disabled="{{loading || saving}}">仓库选货</button>
+                </view>
+                <view class="retail-product-cell retail-product-model"><input class="retail-product-input" value="{{item.model}}" data-index="{{index}}" data-key="{{item.key}}" data-field="model" bindinput="onItemInput" maxlength="128" disabled="{{saving}}" always-embed="{{iosTableInputs}}" adjust-position="{{!iosTableInputs}}" bindkeyboardheightchange="revealItemInput"/></view>
+                <view class="retail-product-cell retail-product-specification"><input class="retail-product-input" value="{{item.specification}}" data-index="{{index}}" data-key="{{item.key}}" data-field="specification" bindinput="onItemInput" maxlength="256" disabled="{{saving}}" always-embed="{{iosTableInputs}}" adjust-position="{{!iosTableInputs}}" bindkeyboardheightchange="revealItemInput"/></view>
+                <view class="retail-product-cell retail-product-unit"><input class="retail-product-input" value="{{item.baseUnit}}" data-index="{{index}}" data-key="{{item.key}}" data-field="baseUnit" bindinput="onItemInput" maxlength="32" disabled="{{saving}}" always-embed="{{iosTableInputs}}" adjust-position="{{!iosTableInputs}}" bindkeyboardheightchange="revealItemInput"/></view>
+                <view class="retail-product-cell retail-product-quantity"><input class="retail-product-input retail-product-number" type="digit" value="{{item.quantity}}" data-index="{{index}}" data-key="{{item.key}}" data-field="quantity" bindinput="onItemInput" maxlength="19" disabled="{{saving}}" always-embed="{{iosTableInputs}}" adjust-position="{{!iosTableInputs}}" bindkeyboardheightchange="revealItemInput"/></view>
+                <view class="retail-product-cell retail-product-price"><input class="retail-product-input retail-product-number" type="digit" value="{{item.unitPrice}}" data-index="{{index}}" data-key="{{item.key}}" data-field="unitPrice" bindinput="onItemInput" maxlength="19" disabled="{{saving}}" always-embed="{{iosTableInputs}}" adjust-position="{{!iosTableInputs}}" bindkeyboardheightchange="revealItemInput"/></view>
+                <view class="retail-product-cell retail-product-amount"><view class="retail-product-result">{{item.amountText || '0.00'}}</view></view>
+                <view class="retail-product-cell retail-product-remark"><input class="retail-product-input" value="{{item.remark}}" data-index="{{index}}" data-key="{{item.key}}" data-field="remark" bindinput="onItemInput" maxlength="500" disabled="{{saving}}" always-embed="{{iosTableInputs}}" adjust-position="{{!iosTableInputs}}" bindkeyboardheightchange="revealItemInput"/></view>
+                <view class="retail-product-cell retail-product-action"><button class="retail-product-remove" aria-label="移除商品行" data-index="{{index}}" bindtap="removeItem" disabled="{{saving}}">×</button></view>
+              </view>
+            </block>
+          </view>
+        </scroll-view>
+        <button class="retail-product-add" disabled="{{saving}}" bindtap="addItem">＋ 添加产品行</button>
+      </view>
+      <block wx:for="{{items}}" wx:key="key" wx:for-index="index">
+      <view class="retail-card" wx:if="{{documentType !== 'SALES_ORDER' || item.lineType === 'FEE'}}">
         <view class="retail-head"><view class="retail-title">{{item.lineType === 'FEE' ? '费用' : '商品'}}明细 {{index + 1}}</view><view class="retail-link" wx:if="{{!isReturn}}" data-index="{{index}}" bindtap="removeItem">移除</view></view>
         <block wx:if="{{!isReturn}}">
           <view class="retail-field"><view class="retail-label">{{item.lineType === 'FEE' ? '费用名称' : '商品名称'}} *</view><input class="retail-input" value="{{item.productName}}" data-index="{{index}}" data-field="productName" bindinput="onItemInput" maxlength="128" disabled="{{saving}}" placeholder="{{item.lineType === 'FEE' ? '例如：运费' : '输入商品名称'}}"/></view>
@@ -37,7 +76,8 @@
           <view class="retail-sub">单据税额 ¥{{item.taxAmount}} · {{item.deductibleAmount === '' || item.deductibleAmount == null ? '暂估入库成本' : '入库成本'}} ¥{{item.costText}}</view>
         </view>
       </view>
-      <view class="retail-actions" wx:if="{{!isReturn}}"><button class="retail-secondary" disabled="{{saving}}" bindtap="addItem">＋ 添加商品</button><button class="retail-secondary" disabled="{{saving}}" data-fee="1" bindtap="addItem">＋ 添加费用</button></view>
+      </block>
+      <view class="retail-actions" wx:if="{{!isReturn}}"><button class="retail-secondary" wx:if="{{terms.isPurchase}}" disabled="{{saving}}" bindtap="addItem">＋ 添加商品</button><button class="retail-secondary" disabled="{{saving}}" data-fee="1" bindtap="addItem">＋ 添加费用</button></view>
       <view class="retail-card" style="margin-top:24rpx"><view class="retail-label">{{isReturn ? '退货原因 *' : '单据备注'}}</view><input class="retail-input" value="{{remark}}" data-field="remark" bindinput="onInput" maxlength="500" disabled="{{saving}}" placeholder="{{isReturn ? '例如：多余材料退回' : '选填'}}"/>
         <view wx:if="{{customer.canManageStock}}"><view class="retail-info"><view class="retail-info-label">确认并{{isReturn ? '退货' : terms.action}}{{terms.isPurchase !== isReturn ? '入库' : '出库'}}</view><switch checked="{{processStock}}" bindchange="toggleStock" disabled="{{saving}}" color="#2784fa"/></view><picker wx:if="{{processStock && warehouses.length}}" range="{{warehouses}}" range-key="name" value="{{warehouseIndex}}" bindchange="selectWarehouse" disabled="{{saving}}"><view class="retail-picker">{{warehouses[warehouseIndex].name}} ⌄</view></picker><view class="retail-sub" wx:if="{{processStock && !warehouses.length}}">暂无可用仓库，请先在库存管理中创建。</view></view>
         <block wx:if="{{taxSummary}}">
@@ -51,4 +91,28 @@
       <view class="retail-actions"><button class="retail-secondary" loading="{{saving}}" disabled="{{saving || loading}}" bindtap="save">保存草稿</button><button class="retail-primary" loading="{{saving}}" disabled="{{saving || loading}}" data-confirm="1" bindtap="save">{{isReturn ? '确认退货' : '确认开单'}}</button></view>
     </block>
   </block>
+  <view class="retail-stock-mask" wx:if="{{inventoryRowKey}}" bindtap="closeInventoryPicker">
+    <view class="retail-stock-picker" catchtap="noop">
+      <view class="retail-head">
+        <view class="retail-title">仓库选货</view>
+        <button class="retail-stock-close" bindtap="closeInventoryPicker">关闭</button>
+      </view>
+      <view class="retail-stock-search">
+        <input class="retail-input" value="{{inventoryKeyword}}" placeholder="搜索品名、型号或规格" confirm-type="search" bindinput="onInventoryKeyword" bindconfirm="searchInventory"/>
+        <button class="retail-secondary" bindtap="searchInventory">搜索</button>
+      </view>
+      <view class="retail-loading" wx:if="{{inventoryLoading}}">正在查询库存…</view>
+      <view class="retail-error retail-stock-error" wx:elif="{{inventoryError}}">{{inventoryError}}</view>
+      <view class="retail-empty" wx:elif="{{!inventoryProducts.length}}">未找到匹配的仓库商品</view>
+      <scroll-view class="retail-stock-results" wx:else scroll-y>
+        <view class="retail-stock-item" wx:for="{{inventoryProducts}}" wx:key="id" data-id="{{item.id}}" bindtap="selectInventoryProduct">
+          <view class="retail-listmain">
+            <view class="retail-name">{{item.productName}}</view>
+            <view class="retail-sub">{{item.model || '无型号'}} · {{item.specification || '无规格'}}</view>
+          </view>
+          <view class="retail-stock-quantity">库存合计 {{item.quantity == null ? 0 : item.quantity}} {{item.baseUnit}}</view>
+        </view>
+      </scroll-view>
+    </view>
+  </view>
 </view>

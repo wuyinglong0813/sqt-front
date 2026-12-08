@@ -2,6 +2,7 @@ const { context, sameContext, retailRequest, today, documentView, documentTerms,
   lineCents, addCents, centsMoney, refundCents } = require('../../utils/retail');
 const tax = require('../../utils/taxPricing');
 const { RETAIL_QUOTE_OPTIONS, retailTaxSetting, calculateRetailLine, retailTaxDeductions, retailTaxRefundCents } = require('../../utils/retailTaxPricing');
+const INVENTORY_LIMIT = 50;
 const blankItem = () => ({ key: `item-${Date.now()}-${Math.random().toString(36).slice(2)}`, lineType: 'PRODUCT', productName: '', model: '', specification: '', baseUnit: '', quantity: '', unitPrice: '', remark: '',
   ...retailTaxSetting(), deductibleAmount: '' });
 Page({
@@ -9,6 +10,7 @@ Page({
     orderDate: '', remark: '', items: [], totalText: '0.00', originalDocumentId: '', originalDocumentNo: '',
     originals: [], originalPage: 1, originalHasMore: false, warehouses: [], warehouseIndex: 0, processStock: false,
     loading: false, saving: false, error: '', requestId: '',
+    iosTableInputs: false, inventoryRowKey: '', inventoryKeyword: '', inventoryProducts: [], inventoryLoading: false, inventoryError: '',
     quoteOptions: RETAIL_QUOTE_OPTIONS, taxTypes: tax.TAX_OPTIONS, taxBasis: '', taxBasisIndex: 0,
     taxSummary: null, returnUsesTax: false },
   onLoad(options) {
@@ -16,8 +18,10 @@ Page({
     const typeTerms = documentTerms(options.type);
     const terms = options.direction === 'PURCHASE' ? retailTerms(options.direction) : typeTerms;
     const isReturn = options.type === typeTerms.returnType;
+    const device = typeof wx.getDeviceInfo === 'function' ? wx.getDeviceInfo() : {};
     this.setData({ id: options.id || '', customerId: options.customerId || '',
       originalDocumentId: options.originalId || '', orderDate: today(), items: isReturn ? [] : [blankItem()],
+      iosTableInputs: device.platform === 'ios',
       requestId: `retail-${Date.now()}-${Math.random().toString(36).slice(2, 12)}` });
     this.setOrderType(terms, isReturn);
     return this.loadData();
@@ -27,7 +31,12 @@ Page({
     const orderTitle = isReturn && terms.isPurchase ? terms.returnOrder : terms.business + (isReturn ? terms.returnOrder : terms.order);
     wx.setNavigationBarTitle({ title: `开${orderTitle}` });
   },
-  onShow() { if (!sameContext(this.companyContext)) this.setData({ customer: null, items: [], originals: [], error: '企业已切换，请返回首页重新进入' }); },
+  onShow() {
+    if (sameContext(this.companyContext)) return;
+    this.closeInventoryPicker();
+    this.setData({ customer: null, items: [], originals: [], error: '企业已切换，请返回首页重新进入' });
+  },
+  onUnload() { this.inventorySearch = null; },
   async loadData() {
     this.setData({ loading: true, error: '' });
     try {
@@ -111,6 +120,61 @@ Page({
     if (!allowed.includes(field) || !this.data.items[index]) return;
     this.setData({ [`items[${index}].${field}`]: e.detail.value }); this.recalculate();
   },
+  revealItemInput(e) {
+    const { height } = e.detail;
+    if (!this.data.iosTableInputs || !height) return;
+    // On iOS, moving the page vertically keeps the table's horizontal offset intact.
+    const { index, key } = e.currentTarget.dataset;
+    const query = wx.createSelectorQuery().in(this);
+    query.select(`#retail-product-row-${index}`).boundingClientRect();
+    query.selectViewport().scrollOffset();
+    query.exec((result) => {
+      const [rect, viewport] = result || [];
+      if (!rect || !viewport || this.data.items[index]?.key !== key || this.data.inventoryRowKey) return;
+      const covered = rect.bottom - (wx.getWindowInfo().windowHeight - height - 16);
+      if (covered > 0) wx.pageScrollTo({ scrollTop: viewport.scrollTop + covered, duration: 0 });
+    });
+  },
+  openInventoryPicker(e) {
+    const { key } = e.currentTarget.dataset;
+    if (!key || this.data.documentType !== 'SALES_ORDER' || this.data.saving || this.data.loading
+        || !this.data.items.some(item => item.key === key && item.lineType !== 'FEE')) return;
+    this.setData({ inventoryRowKey: key, inventoryKeyword: '' });
+    return this.searchInventory();
+  },
+  closeInventoryPicker() {
+    this.inventorySearch = null;
+    this.setData({ inventoryRowKey: '', inventoryKeyword: '', inventoryProducts: [], inventoryLoading: false, inventoryError: '' });
+  },
+  onInventoryKeyword(e) { this.setData({ inventoryKeyword: e.detail.value }); },
+  async searchInventory() {
+    if (!this.data.inventoryRowKey) return;
+    const search = {};
+    this.inventorySearch = search;
+    const keyword = this.data.inventoryKeyword.trim();
+    this.setData({ inventoryProducts: [], inventoryLoading: true, inventoryError: '' });
+    try {
+      const products = await retailRequest(this.companyContext, {
+        url: `/inventory/products?limit=${INVENTORY_LIMIT}&keyword=${encodeURIComponent(keyword)}`
+      });
+      if (this.inventorySearch === search) this.setData({ inventoryProducts: products, inventoryLoading: false });
+    } catch (error) {
+      if (this.inventorySearch === search) this.setData({ inventoryError: error.message, inventoryLoading: false });
+    }
+  },
+  selectInventoryProduct(e) {
+    const { inventoryRowKey, inventoryProducts } = this.data;
+    if (!inventoryRowKey || !sameContext(this.companyContext)) return;
+    const selected = inventoryProducts.find(product => String(product.id) === String(e.currentTarget.dataset.id));
+    const index = this.data.items.findIndex(item => item.key === inventoryRowKey);
+    if (!selected || index < 0) return;
+    this.setData({ [`items[${index}]`]: {
+      ...this.data.items[index], productName: selected.productName, model: selected.model || '',
+      specification: selected.specification || '', baseUnit: selected.baseUnit || ''
+    } });
+    this.closeInventoryPicker();
+  },
+  noop() {},
   changeTaxBasis(e) {
     const index = Number(e.detail.value), choice = RETAIL_QUOTE_OPTIONS[index];
     if (!choice || choice.value === this.data.taxBasis) return;
@@ -135,7 +199,12 @@ Page({
     const fee = e.currentTarget.dataset.fee === '1';
     this.setData({ items: this.data.items.concat(fee ? { ...blankItem(), lineType: 'FEE', baseUnit: '项', quantity: '1' } : blankItem()) });
   },
-  removeItem(e) { this.setData({ items: this.data.items.filter((item, i) => i !== Number(e.currentTarget.dataset.index)) }); this.recalculate(); },
+  removeItem(e) {
+    const index = Number(e.currentTarget.dataset.index);
+    if (this.data.items[index]?.key === this.data.inventoryRowKey) this.closeInventoryPicker();
+    this.setData({ items: this.data.items.filter((item, i) => i !== index) });
+    this.recalculate();
+  },
   recalculate() {
     let cents = '0';
     const calculatedLines = [];
