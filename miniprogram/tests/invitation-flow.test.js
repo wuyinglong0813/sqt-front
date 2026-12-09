@@ -272,6 +272,49 @@ test('cooperation invitation cards also pass through the explicit invitation pag
   assert.equal(env.modals[0].title, '接受企业合作邀请');
 });
 
+test('the public homepage enables both share menus and uses a fixed Moments card', () => {
+  const env = harness();
+  env.app.globalData.token = '';
+  const home = env.home();
+  let menus;
+  env.wx.showShareMenu = options => { menus = [...options.menus]; };
+
+  env.app.onLaunch({ scene: 1155 });
+  home.onLoad({ source: 'timeline' });
+
+  assert.equal(home.data.isTimelinePreview, false);
+  assert.equal(home.data.showPrivacy, true);
+  assert.deepEqual(menus, ['shareAppMessage', 'shareTimeline']);
+  assert.equal(home.onShareAppMessage({ from: 'menu' }).path, '/pages/index/index');
+
+  home.data.counterpartyInviteCode = 'partner+code';
+  assert.deepEqual({ ...home.onShareTimeline() }, {
+    title: '商签通 · 企业交易协作平台',
+    imageUrl: '/images/logo.png',
+    query: 'source=timeline'
+  });
+});
+
+test('the Moments single-page preview shows public content without starting a session', async () => {
+  const env = harness();
+  const home = env.home();
+  env.app.restoreStoredSession = () => assert.fail('preview must not restore the app session');
+  env.wx.showShareMenu = () => assert.fail('preview must not call the share menu API');
+  home.startApprovalPolling = () => assert.fail('preview must not poll for approvals');
+  const entry = { scene: 1154, query: inviteQuery };
+
+  env.app.onLaunch(entry);
+  env.app.onShow(entry);
+  home.onLoad(entry.query);
+  await home.onShow();
+
+  assert.equal(home.data.isTimelinePreview, true);
+  assert.equal(home.data.showPrivacy, false);
+  assert.equal(home.data.isLoggedIn, false);
+  assert.equal(env.app.globalData.pendingInvite, null);
+  assert.deepEqual(env.requests, []);
+});
+
 test('a cooperation invite opened before login is retained across restart until company registration succeeds', async () => {
   const storage = {};
   const signedOut = harness(storage);

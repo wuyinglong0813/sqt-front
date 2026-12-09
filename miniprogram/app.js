@@ -9,6 +9,7 @@ const USE_LOCAL_BACKEND = false;
 const LOCAL_API = 'http://127.0.0.1:9999/api';
 // 业务请求和文件上传共用 HTTPS 网关，需配置 request / uploadFile 合法域名。
 const SERVER_API = 'https://sqt.org.cn/api';
+const TIMELINE_PREVIEW_SCENE = 1154;
 
 function isDeveloperTools() {
   try {
@@ -36,6 +37,7 @@ App({
     isLocalDevelopment: localDevelopment,
     isDeveloperTools: developerTools,
     isDesktopWechat: desktopWechat,
+    isTimelinePreview: false,
     token: '',
     currentCompanyId: '',
     userInfo: null,
@@ -47,13 +49,16 @@ App({
     tabBarHidden: false
   },
 
-  onLaunch() {
+  onLaunch(options = {}) {
+    this.globalData.isTimelinePreview = options.scene === TIMELINE_PREVIEW_SCENE;
+    if (this.globalData.isTimelinePreview) return;
     this.restoreStoredSession();
     this._sessionReady = this.globalData.token
       ? this.refreshSession() : Promise.resolve(null);
   },
 
   onShow(options = {}) {
+    if (this.globalData.isTimelinePreview) return;
     captureInviteEntry(this, options);
     this.restoreStoredSession();
     if (this.globalData.token) this._sessionReady = this.refreshSession();

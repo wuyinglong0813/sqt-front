@@ -75,6 +75,7 @@ Page({
     inviteRole: '',
     counterpartyEmptyBtn: '',
     isLoggedIn: false,
+    isTimelinePreview: false,
     sessionRestoring: false,
     sessionRestoreError: '',
     homeHasSnapshot: false,
@@ -96,6 +97,13 @@ Page({
   },
 
   onLoad(options = {}) {
+    if (app.globalData.isTimelinePreview) {
+      this.setData({ isTimelinePreview: true });
+      return;
+    }
+    if (typeof wx.showShareMenu === 'function') {
+      wx.showShareMenu({ menus: ['shareAppMessage', 'shareTimeline'] });
+    }
     if (!hasPrivacyConsent()) {
       this.setData({ showPrivacy: true });
       setTabBarHidden(this, true);
@@ -104,6 +112,7 @@ Page({
   },
 
   async onShow() {
+    if (this.data.isTimelinePreview) return;
     this._unloaded = false;
     this.startApprovalPolling();
     syncTabBar(this, 0);
@@ -1019,6 +1028,15 @@ Page({
       title: '邀请你在商签通建立企业合作关系',
       imageUrl: '/images/company-invite-cover.png',
       path: `/pages/invitation/invitation?inviteCode=${encodeURIComponent(code)}&type=counterparty`
+    };
+  },
+
+  onShareTimeline() {
+    return {
+      title: '商签通 · 企业交易协作平台',
+      imageUrl: '/images/logo.png',
+      // 覆盖微信默认沿用的当前页面参数，避免分享时带上邀请码。
+      query: 'source=timeline'
     };
   }
 });
